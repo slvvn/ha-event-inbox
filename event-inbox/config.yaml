@@ -1,5 +1,5 @@
 name: Event Inbox
-version: "1.0.4"
+version: "1.0.5"
 slug: event_inbox
 description: Generic webhook event inbox with searchable history
 url: https://github.com/slvvn/ha-event-inbox

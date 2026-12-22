@@ -10,6 +10,50 @@ import {
   relTime,
 } from "./utils";
 
+const RANGES = ["all", "1", "7", "30"];
+const BASE_PATH = (() => {
+  try {
+    const path = new URL(document.baseURI).pathname;
+    return path.endsWith("/") ? path : path + "/";
+  } catch {
+    return "/";
+  }
+})();
+
+function getLocalPath(pathname = window.location.pathname) {
+  if (BASE_PATH === "/") {
+    return pathname.startsWith("/") ? pathname : "/" + pathname;
+  }
+  const baseNoSlash = BASE_PATH.slice(0, -1);
+  if (pathname === baseNoSlash) return "/";
+  if (pathname.startsWith(BASE_PATH)) {
+    return "/" + pathname.slice(BASE_PATH.length);
+  }
+  return "/";
+}
+
+function parseRoute() {
+  const path = getLocalPath();
+  const params = new URLSearchParams(window.location.search);
+  const eventMatch = path.match(/^\/events\/(\d+)\/?$/);
+  if (eventMatch) return { name: "event", id: Number(eventMatch[1]) };
+  if (/^\/settings\/?$/.test(path)) return { name: "settings" };
+
+  const rangeParam = params.get("range") || "all";
+  const pageParam = Number.parseInt(params.get("page") || "1", 10);
+  return {
+    name: "events",
+    query: params.get("q") || "",
+    range: RANGES.includes(rangeParam) ? rangeParam : "all",
+    page: Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1,
+  };
+}
+
+function resolveUrl(relative) {
+  const url = new URL(relative, document.baseURI);
+  return url.pathname + url.search;
+}
+
 function App() {
   const [view, setView] = createSignal("events");
   const [selectedId, setSelectedId] = createSignal(null);
@@ -30,13 +74,56 @@ function App() {
     toastTimer = setTimeout(() => setToastMsg(""), 1900);
   }
 
-  function openEvent(id) {
-    setSelectedId(id);
-    setView("event");
+  function listPath() {
+    const params = new URLSearchParams();
+    const q = query().trim();
+    if (q) params.set("q", q);
+    if (range() !== "all") params.set("range", range());
+    if (page() > 1) params.set("page", String(page()));
+    const qs = params.toString();
+    return "./" + (qs ? "?" + qs : "");
   }
 
-  function goEvents() {
-    setView("events");
+  function applyLocation() {
+    const route = parseRoute();
+    if (route.name === "event") {
+      setSelectedId(route.id);
+      setView("event");
+    } else if (route.name === "settings") {
+      setView("settings");
+    } else {
+      setQuery(route.query);
+      setRange(route.range);
+      setPage(route.page);
+      setSelectedId(null);
+      setView("events");
+    }
+  }
+
+  function navigate(href, { replace = false } = {}) {
+    const target = resolveUrl(href);
+    const current = window.location.pathname + window.location.search;
+    if (target !== current) {
+      if (replace) window.history.replaceState({}, "", target);
+      else window.history.pushState({}, "", target);
+    }
+    applyLocation();
+    if (!replace) window.scrollTo({ top: 0 });
+  }
+
+  function handleLinkClick(event, href) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    navigate(href);
   }
 
   function onTestEvent() {
@@ -44,8 +131,28 @@ function App() {
     setRange("all");
     setPage(1);
     setRefresh((n) => n + 1);
-    setView("events");
+    navigate("./");
   }
+
+  applyLocation();
+
+  // Keep the list URL in sync with search/range/page without adding history entries.
+  createEffect(() => {
+    const currentView = view();
+    const currentQuery = query();
+    const currentRange = range();
+    const currentPage = page();
+    if (currentView !== "events") return;
+    const target = resolveUrl(listPath());
+    const current = window.location.pathname + window.location.search;
+    if (target !== current) {
+      window.history.replaceState({}, "", target);
+    }
+  });
+
+  const onPopState = () => applyLocation();
+  onMount(() => window.addEventListener("popstate", onPopState));
+  onCleanup(() => window.removeEventListener("popstate", onPopState));
 
   return (
     <>
@@ -69,22 +176,22 @@ function App() {
           Event Inbox
         </div>
         <nav class="tabs" aria-label="Primary">
-          <button
+          <a
             class="tab"
             classList={{ active: view() !== "settings" }}
-            type="button"
-            onClick={goEvents}
+            href={listPath()}
+            onClick={(event) => handleLinkClick(event, listPath())}
           >
             Events
-          </button>
-          <button
+          </a>
+          <a
             class="tab"
             classList={{ active: view() === "settings" }}
-            type="button"
-            onClick={() => setView("settings")}
+            href="settings"
+            onClick={(event) => handleLinkClick(event, "settings")}
           >
             Settings
-          </button>
+          </a>
         </nav>
       </header>
 
@@ -100,12 +207,17 @@ function App() {
             refresh={refresh}
             setRefresh={setRefresh}
             toast={toast}
-            onOpen={openEvent}
+            onLinkClick={handleLinkClick}
           />
         </Show>
 
         <Show when={view() === "event" && selectedId() != null}>
-          <EventDetail id={selectedId()} onBack={goEvents} toast={toast} />
+          <EventDetail
+            id={selectedId()}
+            backHref={listPath()}
+            onBack={(event) => handleLinkClick(event, listPath())}
+            toast={toast}
+          />
         </Show>
 
         <Show when={view() === "settings"}>
@@ -177,13 +289,6 @@ function EventsView(props) {
   function onRangeChange(event) {
     props.setRange(event.currentTarget.value);
     props.setPage(1);
-  }
-
-  function onRowKeyDown(event, id) {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      props.onOpen(id);
-    }
   }
 
   return (
@@ -282,12 +387,12 @@ function EventsView(props) {
                   const kind = kindOf(ev.content_type);
                   const badge = kind === "json" ? "{ }" : kind === "text" ? "TXT" : "…";
                   return (
-                    <div
+                    <a
                       class="row"
-                      role="button"
-                      tabindex="0"
-                      onClick={() => props.onOpen(ev.id)}
-                      onKeyDown={(event) => onRowKeyDown(event, ev.id)}
+                      href={`events/${ev.id}`}
+                      onClick={(event) =>
+                        props.onLinkClick(event, `events/${ev.id}`)
+                      }
                     >
                       <div class="row-main">
                         <span class="kind-dot" classList={{ text: kind === "text", other: kind === "other" }}>
@@ -306,7 +411,7 @@ function EventsView(props) {
                       <div class="row-time" title={fmtDate(ev.received_at)}>
                         {relTime(ev.received_at)}
                       </div>
-                    </div>
+                    </a>
                   );
                 }}
               </For>
@@ -398,7 +503,7 @@ function EventDetail(props) {
 
   return (
     <section>
-      <button class="back" type="button" onClick={props.onBack}>
+      <a class="back" href={props.backHref} onClick={props.onBack}>
         <svg
           width="14"
           height="14"
@@ -412,7 +517,7 @@ function EventDetail(props) {
           <path d="m15 18-6-6 6-6" />
         </svg>
         Events
-      </button>
+      </a>
 
       <Show
         when={ev()}

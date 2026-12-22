@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from . import db
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 INDEX_FILE = os.path.join(STATIC_DIR, "index.html")
@@ -131,6 +131,14 @@ def api_test_event() -> dict[str, Any]:
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     event_id = db.insert_event("127.0.0.1", "application/json; charset=utf-8", body)
     return {"ok": True, "event_id": event_id}
+
+
+@ui_app.get("/{full_path:path}", response_class=HTMLResponse)
+def ui_spa_fallback(full_path: str, request: Request) -> HTMLResponse:
+    """Serve the SolidJS app for client-side routes (/events/1, /settings, ...)."""
+    if full_path.startswith("api/") or full_path.startswith("assets/"):
+        raise HTTPException(status_code=404, detail="Not found")
+    return _render_index(request)
 
 
 # --- generic webhook intake (:8099) ---------------------------------------
