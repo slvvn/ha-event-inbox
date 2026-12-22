@@ -1,0 +1,25 @@
+name: Event Inbox
+version: "1.0.0"
+slug: event_inbox
+description: Generic webhook event inbox with searchable history
+url: https://github.com/slvvn/ha-event-inbox
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8098
+panel_icon: mdi:inbox-arrow-down
+panel_title: Event Inbox
+ports:
+  8099/tcp: 8099
+ports_description:
+  8099/tcp: Webhook intake (POST /hook/<token>)
+options:
+  retention_days: 90
+  webhook_host: ""
+schema:
+  retention_days: int(7,3650)
+  webhook_host: str?

@@ -1,0 +1,6 @@
+event-inbox/frontend/node_modules/
+event-inbox/frontend/dist/
+event-inbox/app/static/
+**/__pycache__/
+*.pyc
+.DS_Store

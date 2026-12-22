@@ -1,0 +1,282 @@
+"""Event Inbox server: HA-ingress UI/API on :8098 and generic intake on :8099."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import html as html_lib
+import json
+import logging
+import os
+import secrets
+import signal
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import db
+
+APP_VERSION = "1.0.0"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+INDEX_FILE = os.path.join(STATIC_DIR, "index.html")
+
+MAX_BODY_BYTES = 64 * 1024
+UI_PORT = int(os.environ.get("UI_PORT", "8098"))
+HOOK_PORT = int(os.environ.get("HOOK_PORT", "8099"))
+WEBHOOK_HOST = os.environ.get("WEBHOOK_HOST", "").strip()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("event_inbox")
+
+# --- UI + internal API (ingress only) -------------------------------------
+
+ui_app = FastAPI(title="Event Inbox", docs_url=None, redoc_url=None, openapi_url=None)
+hook_app = FastAPI(title="Event Inbox Intake", docs_url=None, redoc_url=None, openapi_url=None)
+
+assets_dir = os.path.join(STATIC_DIR, "assets")
+if os.path.isdir(assets_dir):
+    ui_app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+
+def _render_index(request: Request) -> HTMLResponse:
+    try:
+        with open(INDEX_FILE, encoding="utf-8") as fh:
+            html = fh.read()
+    except OSError:
+        return HTMLResponse("Event Inbox UI is not built.", status_code=503)
+
+    ingress = (request.headers.get("x-ingress-path") or "").strip().rstrip("/")
+    base = f"{ingress}/" if ingress.startswith("/") else "/"
+    base_attr = html_lib.escape(base, quote=True)
+    # Relative Vite assets and relative API fetches resolve against the ingress base.
+    html = html.replace("<head>", f'<head>\n<base href="{base_attr}">', 1)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+@ui_app.get("/", response_class=HTMLResponse)
+def ui_index(request: Request) -> HTMLResponse:
+    return _render_index(request)
+
+
+@ui_app.get("/healthz")
+def healthz() -> dict[str, Any]:
+    return {"ok": True}
+
+
+class SettingsIn(BaseModel):
+    retention_days: int = Field(ge=7, le=3650)
+
+
+@ui_app.get("/api/events")
+def api_events(
+    q: str = "",
+    range_days: int | None = Query(default=None, alias="range"),
+    page: int = 1,
+) -> dict[str, Any]:
+    days = range_days if range_days and range_days > 0 else None
+    return db.list_events(q=q, days=days, page=max(1, page))
+
+
+@ui_app.get("/api/events/{event_id}")
+def api_event(event_id: int) -> dict[str, Any]:
+    event = db.get_event(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return event
+
+
+@ui_app.get("/api/settings")
+def api_settings() -> dict[str, Any]:
+    return {
+        "retention_days": db.get_retention_days(),
+        "token": db.read_token(),
+        "webhook_host": WEBHOOK_HOST,
+        "webhook_port": HOOK_PORT,
+        "version": APP_VERSION,
+        "stats": db.get_stats(),
+    }
+
+
+@ui_app.post("/api/settings")
+def api_save_settings(payload: SettingsIn) -> dict[str, Any]:
+    value = db.set_retention_days(payload.retention_days)
+    try:
+        db.cleanup_expired()
+    except Exception:
+        log.exception("retention cleanup after settings save failed")
+    return {"ok": True, "retention_days": value}
+
+
+@ui_app.post("/api/settings/rotate-token")
+def api_rotate_token() -> dict[str, Any]:
+    token = db.rotate_token()
+    return {"ok": True, "token": token}
+
+
+@ui_app.post("/api/test-event")
+def api_test_event() -> dict[str, Any]:
+    payload = {
+        "test": True,
+        "hello": "world",
+        "sent_at": db.now_utc(),
+    }
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    event_id = db.insert_event("127.0.0.1", "application/json; charset=utf-8", body)
+    return {"ok": True, "event_id": event_id}
+
+
+# --- generic webhook intake (:8099) ---------------------------------------
+
+
+async def _read_limited(request: Request, limit: int) -> bytes | None:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@hook_app.get("/healthz")
+def hook_healthz() -> dict[str, Any]:
+    return {"ok": True}
+
+
+@hook_app.post("/hook/{token}")
+async def hook_intake(token: str, request: Request) -> JSONResponse:
+    expected = db.read_token()
+    if not expected or not secrets.compare_digest(token, expected):
+        return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+
+    body = await _read_limited(request, MAX_BODY_BYTES)
+    if body is None:
+        return JSONResponse(
+            {"ok": False, "error": "payload too large (max 64 KB)"},
+            status_code=413,
+        )
+    if not body:
+        return JSONResponse({"ok": False, "error": "empty body"}, status_code=400)
+
+    content_type = request.headers.get("content-type") or "application/octet-stream"
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        source_ip = forwarded.split(",", 1)[0].strip()
+    else:
+        source_ip = request.client.host if request.client else ""
+
+    try:
+        event_id = await asyncio.to_thread(
+            db.insert_event, source_ip, content_type, body
+        )
+    except Exception:
+        log.exception("failed to store event")
+        return JSONResponse({"ok": False, "error": "storage error"}, status_code=500)
+
+    log.info(
+        "event %s received from %s (%s, %d bytes)",
+        event_id,
+        source_ip or "?",
+        content_type,
+        len(body),
+    )
+    return JSONResponse({"ok": True, "event_id": event_id}, status_code=202)
+
+
+# --- lifecycle -------------------------------------------------------------
+
+
+async def _retention_worker() -> None:
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            deleted = await asyncio.to_thread(db.cleanup_expired)
+            if deleted:
+                log.info("retention cleanup removed %d event(s)", deleted)
+        except Exception:
+            log.exception("retention cleanup failed")
+
+
+@contextlib.contextmanager
+def _no_signals(_server: uvicorn.Server):
+    yield
+
+
+def _use_own_signals(server: uvicorn.Server) -> None:
+    """Stop uvicorn from replacing our signal handlers (two servers, one loop)."""
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+    server.capture_signals = lambda: _no_signals(server)  # type: ignore[method-assign]
+
+
+async def _serve() -> None:
+    db.init_db()
+    try:
+        deleted = await asyncio.to_thread(db.cleanup_expired)
+        if deleted:
+            log.info("startup retention cleanup removed %d event(s)", deleted)
+    except Exception:
+        log.exception("startup retention cleanup failed")
+
+    ui_server = uvicorn.Server(
+        uvicorn.Config(
+            ui_app,
+            host="0.0.0.0",
+            port=UI_PORT,
+            log_level="info",
+            access_log=False,
+            proxy_headers=True,
+            forwarded_allow_ips="*",
+        )
+    )
+    hook_server = uvicorn.Server(
+        uvicorn.Config(
+            hook_app,
+            host="0.0.0.0",
+            port=HOOK_PORT,
+            log_level="info",
+            access_log=False,
+        )
+    )
+    _use_own_signals(ui_server)
+    _use_own_signals(hook_server)
+
+    loop = asyncio.get_running_loop()
+
+    def request_stop() -> None:
+        ui_server.should_exit = True
+        hook_server.should_exit = True
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, request_stop)
+        except NotImplementedError:
+            pass
+
+    tasks = [
+        asyncio.create_task(ui_server.serve()),
+        asyncio.create_task(hook_server.serve()),
+        asyncio.create_task(_retention_worker()),
+    ]
+
+    await asyncio.gather(tasks[0], tasks[1])
+    for task in tasks[2:]:
+        task.cancel()
+    await asyncio.gather(*tasks[2:], return_exceptions=True)
+    log.info("Event Inbox stopped")
+
+
+def main() -> None:
+    asyncio.run(_serve())
+
+
+if __name__ == "__main__":
+    main()

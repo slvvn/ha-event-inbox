@@ -1,0 +1,162 @@
+export function fmtBytes(n) {
+  const value = Number(n) || 0;
+  if (value < 1024) return value + " B";
+  if (value < 1024 * 1024) return (value / 1024).toFixed(1) + " KB";
+  return (value / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+export function relTime(iso) {
+  if (!iso) return "—";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return iso;
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 45) return "just now";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  if (s < 86400) return Math.round(s / 3600) + "h ago";
+  return Math.round(s / 86400) + "d ago";
+}
+
+export function fmtDate(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+export function kindOf(contentType) {
+  const ct = String(contentType || "").toLowerCase();
+  if (ct.includes("json")) return "json";
+  if (ct.startsWith("text/")) return "text";
+  return "other";
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[c]);
+}
+
+export function prettyText(value) {
+  return JSON.stringify(value, null, 2);
+}
+
+export function highlightJson(value) {
+  const escaped = escapeHtml(prettyText(value));
+  return escaped.replace(
+    /("(?:\u005cu[\da-fA-F]{4}|\u005c[^u]|[^\u005c"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+    (m) => {
+      let cls = "j-number";
+      if (/^"/.test(m)) cls = /:$/.test(m) ? "j-key" : "j-string";
+      else if (/true|false/.test(m)) cls = "j-bool";
+      else if (/null/.test(m)) cls = "j-null";
+      return '<span class="' + cls + '">' + m + "</span>";
+    }
+  );
+}
+
+export function extractFields(body) {
+  const out = [];
+  if (!body || typeof body !== "object" || Array.isArray(body)) return out;
+
+  const params =
+    body.parameters &&
+    typeof body.parameters === "object" &&
+    !Array.isArray(body.parameters)
+      ? body.parameters
+      : {};
+  const maps = [params, body];
+
+  const get = (keys) => {
+    for (const map of maps) {
+      for (const key of keys) {
+        const value = map?.[key];
+        if (
+          value !== undefined &&
+          value !== null &&
+          value !== "" &&
+          typeof value !== "object"
+        ) {
+          return value;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const add = (label, value) => {
+    if (
+      value !== undefined &&
+      value !== null &&
+      value !== "" &&
+      typeof value !== "object"
+    ) {
+      out.push([label, value]);
+    }
+  };
+
+  add("Name", get(["name", "title", "event", "alert"]));
+  add("Message", get(["message", "msg", "description"]));
+  add("Severity", get(["severity", "level"]));
+  add(
+    "Device",
+    get([
+      "UNIFIsrcClientAlias",
+      "UNIFIsrcClientHostname",
+      "device",
+      "host",
+      "hostname",
+      "client_name",
+      "source_name",
+    ])
+  );
+  add("Source IP", get(["UNIFIsrcClientIp", "source_ip", "ip"]));
+  add("Zone", get(["UNIFIsrcZone", "zone"]));
+  add("Policy", get(["UNIFIpolicyName", "policy_name", "policy"]));
+  add("Risk", get(["UNIFIrisk", "risk"]));
+
+  const proto = get(["proto", "protocol"]);
+  if (proto) {
+    const spt = get(["spt", "source_port"]);
+    const dpt = get(["dpt", "destination_port"]);
+    add("Traffic", `${proto} ${spt ?? "?"} → ${dpt ?? "?"}`);
+  }
+
+  add(
+    "Destination",
+    get([
+      "UNIFIdstDeviceName",
+      "UNIFIdstDeviceIp",
+      "destination",
+      "destination_name",
+      "dst_ip",
+    ])
+  );
+  add("Alarm time", get(["UNIFItcTime", "time", "timestamp"]));
+
+  if (!out.length) {
+    for (const key of Object.keys(body)) {
+      if (out.length >= 12) break;
+      const value = body[key];
+      if (
+        value !== undefined &&
+        value !== null &&
+        typeof value !== "object"
+      ) {
+        out.push([key, value]);
+      }
+    }
+  }
+
+  return out.slice(0, 12);
+}

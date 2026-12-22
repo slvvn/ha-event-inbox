@@ -1,0 +1,57 @@
+function baseUrl() {
+  const base = document.baseURI || window.location.href;
+  return base.endsWith("/") ? base : base + "/";
+}
+
+async function request(path, options = {}) {
+  const { headers = {}, ...rest } = options;
+  const res = await fetch(new URL(path.replace(/^\//, ""), baseUrl()), {
+    headers: { Accept: "application/json", ...headers },
+    ...rest,
+  });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    // Non-JSON response (e.g. proxy error page).
+  }
+  if (!res.ok) {
+    let message =
+      (data && (data.error || data.detail)) || `Request failed (${res.status})`;
+    if (Array.isArray(message)) {
+      message = message.map((item) => item?.msg || JSON.stringify(item)).join("; ");
+    }
+    throw new Error(typeof message === "string" ? message : JSON.stringify(message));
+  }
+  return data;
+}
+
+export const api = {
+  events({ q = "", range = "", page = 1 } = {}) {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (range && range !== "all") params.set("range", range);
+    if (page > 1) params.set("page", String(page));
+    const qs = params.toString();
+    return request("api/events" + (qs ? "?" + qs : ""));
+  },
+  event(id) {
+    return request("api/events/" + encodeURIComponent(id));
+  },
+  settings() {
+    return request("api/settings");
+  },
+  saveSettings(retention_days) {
+    return request("api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ retention_days }),
+    });
+  },
+  rotateToken() {
+    return request("api/settings/rotate-token", { method: "POST" });
+  },
+  testEvent() {
+    return request("api/test-event", { method: "POST" });
+  },
+};
