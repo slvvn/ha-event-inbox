@@ -10,12 +10,17 @@ import {
   relTime,
 } from "./utils";
 
-const THEMES = ["auto", "light", "dark"];
+const THEMES = ["light", "dark"];
 const THEME_LABELS = {
-  auto: "Auto theme",
   light: "Light theme",
   dark: "Dark theme",
 };
+
+function systemTheme() {
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}
 
 function loadStoredTheme() {
   try {
@@ -24,7 +29,7 @@ function loadStoredTheme() {
   } catch {
     // localStorage unavailable
   }
-  return "auto";
+  return systemTheme();
 }
 
 function App() {
@@ -42,11 +47,7 @@ function App() {
 
   createEffect(() => {
     const value = theme();
-    if (value === "auto") {
-      document.documentElement.removeAttribute("data-theme");
-    } else {
-      document.documentElement.setAttribute("data-theme", value);
-    }
+    document.documentElement.setAttribute("data-theme", value);
     try {
       localStorage.setItem("event-inbox-theme", value);
     } catch {
@@ -63,8 +64,7 @@ function App() {
   }
 
   function cycleTheme() {
-    const next = THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length];
-    setTheme(next);
+    setTheme(theme() === "light" ? "dark" : "light");
   }
 
   function openEvent(id) {
@@ -501,7 +501,6 @@ function EventDetail(props) {
           <div class="card">
             <div class="card-head">
               <h2>Best-effort fields</h2>
-              <span class="note">derived automatically · display only</span>
             </div>
             <div class="card-body">
               <div class="fields">
@@ -713,9 +712,7 @@ function SettingsView(props) {
                     </button>
                   </div>
                   <p class="hint">
-                    Accepts any content type up to 64 KB. JSON is pretty-printed;
-                    everything else is stored as text. The URL token is the only
-                    credential — keep it private.
+                    Any content type up to 64 KB. Keep this URL private.
                   </p>
                 </div>
               </div>
@@ -788,9 +785,6 @@ function SettingsView(props) {
                   >
                     Send test event
                   </button>
-                  <p class="hint">
-                    Adds an event through the intake path so you can verify the pipeline.
-                  </p>
                 </div>
               </div>
 
