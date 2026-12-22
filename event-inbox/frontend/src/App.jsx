@@ -431,72 +431,85 @@ function EventDetail(props) {
           )
         }
       >
-        <h1 class="detail-title">{ev().summary}</h1>
-        <div class="chips">
-          <span class="chip">
-            <b>ID</b> {ev().id}
-          </span>
-          <span class="chip">
-            <b>Source</b> {ev().source_ip || "—"}
-          </span>
-          <span class="chip">
-            <b>Type</b> {ev().content_type || "—"}
-          </span>
-          <span class="chip">
-            <b>Size</b> {fmtBytes(ev().size_bytes)}
-          </span>
-          <span class="chip">
-            <b>Received</b> {fmtDate(ev().received_at)}
-          </span>
+        <div class="detail-head">
+          <h1 class="detail-title">{ev().summary}</h1>
+          <div class="detail-meta-line">
+            Event #{ev().id} · {fmtDate(ev().received_at)}
+          </div>
         </div>
 
-        <Show when={fields().length > 0}>
-          <div class="card">
-            <div class="card-head">
-              <h2>Best-effort fields</h2>
-            </div>
-            <div class="card-body">
-              <div class="fields">
-                <For each={fields()}>
-                  {([key, value]) => (
-                    <div class="field">
-                      <div class="k">{key}</div>
-                      <div class="v">{String(value)}</div>
-                    </div>
-                  )}
-                </For>
-                <Show when={fields().length % 2 === 1}>
-                  <div class="field" />
-                </Show>
+        <div class="detail-layout">
+          <div class="detail-main">
+            <div class="card">
+              <div class="card-head">
+                <h2>Payload</h2>
+                <div class="copy-row">
+                  <button class="btn sm" type="button" onClick={copyPayload}>
+                    Copy body
+                  </button>
+                  <Show when={ev().is_json}>
+                    <button
+                      class="btn sm"
+                      type="button"
+                      onClick={() => setRaw((value) => !value)}
+                    >
+                      {raw() ? "Pretty" : "Raw"}
+                    </button>
+                  </Show>
+                </div>
               </div>
-            </div>
-          </div>
-        </Show>
-
-        <div class="card">
-          <div class="card-head">
-            <h2>Payload</h2>
-            <div class="copy-row">
-              <button class="btn sm" type="button" onClick={copyPayload}>
-                Copy body
-              </button>
-              <Show when={ev().is_json}>
-                <button
-                  class="btn sm"
-                  type="button"
-                  onClick={() => setRaw((value) => !value)}
-                >
-                  {raw() ? "Pretty" : "Raw"}
-                </button>
+              <Show
+                when={showPretty()}
+                fallback={<pre class="code">{ev().body_text}</pre>}
+              >
+                <pre class="code" innerHTML={highlightJson(ev().body_json)} />
               </Show>
             </div>
           </div>
-          <Show
-            when={showPretty()}
-            fallback={<pre class="code">{ev().body_text}</pre>}
-          >
-            <pre class="code" innerHTML={highlightJson(ev().body_json)} />
-          </Show>
+
+          <aside class="detail-sidebar">
+            <div class="side-block">
+              <h2 class="side-title">Details</h2>
+              <dl class="meta-list">
+                <div class="meta-row">
+                  <dt>Event ID</dt>
+                  <dd>{ev().id}</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>Received</dt>
+                  <dd>{fmtDate(ev().received_at)}</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>Source</dt>
+                  <dd class="mono">{ev().source_ip || "—"}</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>Type</dt>
+                  <dd>{ev().content_type || "—"}</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>Size</dt>
+                  <dd>{fmtBytes(ev().size_bytes)}</dd>
+                </div>
+              </dl>
+            </div>
+
+            <Show when={fields().length > 0}>
+              <div class="side-block">
+                <h2 class="side-title">Fields</h2>
+                <dl class="meta-list">
+                  <For each={fields()}>
+                    {([key, value]) => (
+                      <div class="meta-row">
+                        <dt>{key}</dt>
+                        <dd>{String(value)}</dd>
+                      </div>
+                    )}
+                  </For>
+                </dl>
+              </div>
+            </Show>
+          </aside>
         </div>
       </Show>
     </section>
