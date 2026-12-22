@@ -10,28 +10,6 @@ import {
   relTime,
 } from "./utils";
 
-const THEMES = ["light", "dark"];
-const THEME_LABELS = {
-  light: "Light theme",
-  dark: "Dark theme",
-};
-
-function systemTheme() {
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
-}
-
-function loadStoredTheme() {
-  try {
-    const value = localStorage.getItem("event-inbox-theme");
-    if (THEMES.includes(value)) return value;
-  } catch {
-    // localStorage unavailable
-  }
-  return systemTheme();
-}
-
 function App() {
   const [view, setView] = createSignal("events");
   const [selectedId, setSelectedId] = createSignal(null);
@@ -41,19 +19,8 @@ function App() {
   const [page, setPage] = createSignal(1);
   const [refresh, setRefresh] = createSignal(0);
 
-  const [theme, setTheme] = createSignal(loadStoredTheme());
   const [toastMsg, setToastMsg] = createSignal("");
   let toastTimer;
-
-  createEffect(() => {
-    const value = theme();
-    document.documentElement.setAttribute("data-theme", value);
-    try {
-      localStorage.setItem("event-inbox-theme", value);
-    } catch {
-      // localStorage unavailable
-    }
-  });
 
   onCleanup(() => clearTimeout(toastTimer));
 
@@ -61,10 +28,6 @@ function App() {
     setToastMsg(message);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => setToastMsg(""), 1900);
-  }
-
-  function cycleTheme() {
-    setTheme(theme() === "light" ? "dark" : "light");
   }
 
   function openEvent(id) {
@@ -123,16 +86,6 @@ function App() {
             Settings
           </button>
         </nav>
-        <div class="topbar-right">
-          <button
-            class="icon-btn"
-            type="button"
-            title="Toggle theme"
-            onClick={cycleTheme}
-          >
-            {THEME_LABELS[theme()]}
-          </button>
-        </div>
       </header>
 
       <main class="wrap">

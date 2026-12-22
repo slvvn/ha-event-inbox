@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   /* Home Assistant default light theme colors */
   --bg: #fafafa;
   --panel: #ffffff;
@@ -24,24 +25,26 @@
   --sans: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
 }
 
-:root[data-theme="dark"] {
-  /* Home Assistant default dark theme colors */
-  --bg: #111111;
-  --panel: #1c1c1c;
-  --panel-2: #232323;
-  --border: #2e2e2e;
-  --border-strong: #424242;
-  --text: #e1e1e1;
-  --muted: #9b9b9b;
-  --faint: #6f6f6f;
-  --accent: #03a9f4;
-  --accent-soft: rgba(3, 169, 244, 0.18);
-  --accent-ink: #4fc3f7;
-  --ok: #66bb6a;
-  --warn: #ffb74d;
-  --danger: #e57373;
-  --code-bg: #0d0d0d;
-  --code-text: #e1e1e1;
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* Home Assistant default dark theme colors */
+    --bg: #111111;
+    --panel: #1c1c1c;
+    --panel-2: #232323;
+    --border: #2e2e2e;
+    --border-strong: #424242;
+    --text: #e1e1e1;
+    --muted: #9b9b9b;
+    --faint: #6f6f6f;
+    --accent: #03a9f4;
+    --accent-soft: rgba(3, 169, 244, 0.18);
+    --accent-ink: #4fc3f7;
+    --ok: #66bb6a;
+    --warn: #ffb74d;
+    --danger: #e57373;
+    --code-bg: #0d0d0d;
+    --code-text: #e1e1e1;
+  }
 }
 
 * {
@@ -129,31 +132,6 @@ a:hover {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
-.topbar-right {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  border-radius: 8px;
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 550;
-}
-.icon-btn:hover {
-  color: var(--text);
-  border-color: var(--border-strong);
-}
-
 .wrap {
   max-width: 1080px;
   margin: 0 auto;
