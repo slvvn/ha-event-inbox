@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from . import db
 
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.0.6"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 INDEX_FILE = os.path.join(STATIC_DIR, "index.html")

@@ -232,6 +232,167 @@ function App() {
   );
 }
 
+function ListSkeleton() {
+  const widths = [58, 74, 66, 52, 70, 45];
+  return (
+    <div class="skeleton-list" role="status" aria-label="Loading events">
+      <For each={widths}>
+        {(width) => (
+          <div class="row skeleton-row">
+            <div class="row-main">
+              <span class="kind-dot skeleton" />
+              <div class="row-title">
+                <div class="skeleton skeleton-line" style={`width:${width}%`} />
+                <div
+                  class="skeleton skeleton-line skeleton-line-sub"
+                  style={`width:${Math.min(92, width + 22)}%`}
+                />
+              </div>
+            </div>
+            <div class="row-cell">
+              <div class="skeleton skeleton-line" style="width:82%" />
+            </div>
+            <div class="row-cell">
+              <div class="skeleton skeleton-line" style="width:76%" />
+            </div>
+            <div class="row-cell">
+              <div class="skeleton skeleton-line" style="width:60%" />
+            </div>
+            <div class="row-time">
+              <div
+                class="skeleton skeleton-line"
+                style="width:62%;margin-left:auto"
+              />
+            </div>
+          </div>
+        )}
+      </For>
+    </div>
+  );
+}
+
+function DetailSkeleton() {
+  const codeWidths = [70, 44, 84, 60, 76, 50, 88, 42, 66, 54];
+  const metaCounts = [5, 6];
+  return (
+    <div role="status" aria-label="Loading event">
+      <div class="detail-head">
+        <div class="skeleton skeleton-title" />
+        <div class="skeleton skeleton-meta" />
+      </div>
+      <div class="detail-layout">
+        <div class="detail-main">
+          <div class="card">
+            <div class="card-head">
+              <div class="skeleton skeleton-heading" />
+              <div class="skeleton skeleton-btn" />
+            </div>
+            <div class="card-body skeleton-code">
+              <For each={codeWidths}>
+                {(width) => (
+                  <div
+                    class="skeleton skeleton-line"
+                    style={`width:${width}%`}
+                  />
+                )}
+              </For>
+            </div>
+          </div>
+        </div>
+        <aside class="detail-sidebar">
+          <For each={metaCounts}>
+            {(count, blockIndex) => (
+              <div class="side-block">
+                <div class="skeleton skeleton-heading skeleton-side-title" />
+                <div class="meta-list">
+                  <For each={Array.from({ length: count })}>
+                    {() => (
+                      <div class="meta-row">
+                        <div
+                          class="skeleton skeleton-line"
+                          style="width:62%"
+                        />
+                        <div
+                          class="skeleton skeleton-line"
+                          style={`width:${blockIndex() === 0 ? 78 : 84}%`}
+                        />
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </div>
+            )}
+          </For>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function SettingsSkeleton() {
+  return (
+    <div class="settings-grid" role="status" aria-label="Loading settings">
+      <div>
+        <div class="card">
+          <div class="card-head">
+            <div class="skeleton skeleton-heading" />
+          </div>
+          <div class="card-body">
+            <div class="skeleton skeleton-line skeleton-label" />
+            <div class="skeleton skeleton-input" />
+            <div class="skeleton skeleton-line skeleton-hint" />
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <div class="skeleton skeleton-heading" />
+          </div>
+          <div class="card-body">
+            <div class="skeleton skeleton-line skeleton-label" />
+            <div class="skeleton skeleton-input skeleton-input-narrow" />
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <div class="card-head">
+            <div class="skeleton skeleton-heading" />
+          </div>
+          <div class="card-body">
+            <div class="stats">
+              <For each={[0, 1, 2, 3]}>
+                {() => (
+                  <div class="stat">
+                    <div class="skeleton skeleton-stat" />
+                    <div
+                      class="skeleton skeleton-line"
+                      style="width:58%"
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
+            <div class="divider" />
+            <div class="skeleton skeleton-btn" />
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <div class="skeleton skeleton-heading" />
+          </div>
+          <div class="card-body">
+            <div class="skeleton skeleton-line" style="width:44%" />
+            <div
+              class="skeleton skeleton-line"
+              style="width:78%;margin-top:9px"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function EventsView(props) {
   const [data, setData] = createSignal(null);
   const [loading, setLoading] = createSignal(true);
@@ -372,7 +533,7 @@ function EventsView(props) {
             </div>
           }
         >
-          <Show when={data()} fallback={<div class="empty">Loading…</div>}>
+          <Show when={data()} fallback={<ListSkeleton />}>
             <Show
               when={items().length > 0}
               fallback={
@@ -421,9 +582,11 @@ function EventsView(props) {
       </div>
 
       <div class="list-foot">
-        <span>
-          Showing {items().length} of {total()} events
-        </span>
+        <Show when={data()}>
+          <span>
+            Showing {items().length} of {total()} events
+          </span>
+        </Show>
         <Show when={totalPages() > 1}>
           <div class="pager-inline">
             <button
@@ -523,9 +686,7 @@ function EventDetail(props) {
         when={ev()}
         fallback={
           loading() ? (
-            <div class="panel">
-              <div class="empty">Loading…</div>
-            </div>
+            <DetailSkeleton />
           ) : (
             <div class="panel">
               <div class="empty error">
@@ -747,9 +908,13 @@ function SettingsView(props) {
         <Show
           when={settings()}
           fallback={
-            <div class="panel">
-              <div class="empty">{loading() ? "Loading…" : "No settings available"}</div>
-            </div>
+            loading() ? (
+              <SettingsSkeleton />
+            ) : (
+              <div class="panel">
+                <div class="empty">No settings available</div>
+              </div>
+            )
           }
         >
           <div class="settings-grid">
