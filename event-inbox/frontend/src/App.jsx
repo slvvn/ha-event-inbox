@@ -1376,7 +1376,6 @@ function EventDetail(props) {
             }
           >
             <div class="detail-head-chart">
-              <span class="group-chart-meta">{groupTotal()} total</span>
               <div
                 class="occ-spark"
                 role="img"
