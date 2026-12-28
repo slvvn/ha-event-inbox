@@ -8,6 +8,7 @@ import {
   kindOf,
   prettyText,
   relTime,
+  webhookColor,
 } from "./utils";
 
 const RANGES = ["all", "1", "7", "30"];
@@ -563,7 +564,12 @@ function EventsView(props) {
                           <div class="row-summary-line">
                             <span class="row-summary">{ev.summary}</span>
                             <Show when={ev.webhook_name}>
-                              <span class="webhook-tag">{ev.webhook_name}</span>
+                              <span
+                                class="webhook-tag"
+                                style={`--tag-color:${webhookColor(ev.webhook_name, ev.webhook_id)}`}
+                              >
+                                {ev.webhook_name}
+                              </span>
                             </Show>
                           </div>
                           <div class="row-sub">{ev.subtitle || ""}</div>

@@ -1,3 +1,37 @@
+const WEBHOOK_COLORS = [
+  "#03a9f4",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#8b5cf6",
+  "#ec4899",
+  "#14b8a6",
+  "#f97316",
+  "#6366f1",
+  "#84cc16",
+];
+
+function hashString(value) {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function seededRandom(seed) {
+  let t = (seed + 0x6d2b79f5) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+export function webhookColor(name, id) {
+  const seed = hashString(`${id ?? ""}:${name ?? ""}`);
+  return WEBHOOK_COLORS[Math.floor(seededRandom(seed) * WEBHOOK_COLORS.length)];
+}
+
 export function fmtBytes(n) {
   const value = Number(n) || 0;
   if (value < 1024) return value + " B";

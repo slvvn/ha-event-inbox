@@ -340,8 +340,12 @@ input.control:focus {
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1.45;
-  color: var(--accent-ink);
-  background: var(--accent-soft);
+  color: color-mix(in srgb, var(--tag-color, var(--accent)) 68%, var(--text));
+  background: color-mix(
+    in srgb,
+    var(--tag-color, var(--accent)) 16%,
+    transparent
+  );
   border-radius: 4px;
   padding: 1px 6px;
   white-space: nowrap;
