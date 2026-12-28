@@ -48,8 +48,22 @@ export const api = {
       body: JSON.stringify({ retention_days }),
     });
   },
-  rotateToken() {
-    return request("api/settings/rotate-token", { method: "POST" });
+  createWebhook(name) {
+    return request("api/webhooks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+  },
+  rotateWebhook(id) {
+    return request(`api/webhooks/${encodeURIComponent(id)}/rotate`, {
+      method: "POST",
+    });
+  },
+  deleteWebhook(id) {
+    return request(`api/webhooks/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   },
   testEvent() {
     return request("api/test-event", { method: "POST" });

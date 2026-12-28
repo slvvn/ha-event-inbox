@@ -173,7 +173,7 @@ function App() {
               <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
             </svg>
           </span>
-          Even Monitor
+          Event Monitor
         </div>
         <nav class="tabs" aria-label="Primary">
           <a
@@ -250,6 +250,9 @@ function ListSkeleton() {
               </div>
             </div>
             <div class="row-cell">
+              <div class="skeleton skeleton-line" style="width:74%" />
+            </div>
+            <div class="row-cell">
               <div class="skeleton skeleton-line" style="width:82%" />
             </div>
             <div class="row-cell">
@@ -273,7 +276,7 @@ function ListSkeleton() {
 
 function DetailSkeleton() {
   const codeWidths = [70, 44, 84, 60, 76, 50, 88, 42, 66, 54];
-  const metaCounts = [5, 6];
+  const metaCounts = [6, 6];
   return (
     <div role="status" aria-label="Loading event">
       <div class="detail-head">
@@ -338,8 +341,8 @@ function SettingsSkeleton() {
             <div class="skeleton skeleton-heading" />
           </div>
           <div class="card-body">
-            <div class="skeleton skeleton-line skeleton-label" />
             <div class="skeleton skeleton-input" />
+            <div class="skeleton skeleton-input" style="margin-top:14px" />
             <div class="skeleton skeleton-line skeleton-hint" />
           </div>
         </div>
@@ -476,7 +479,7 @@ function EventsView(props) {
           </svg>
           <input
             type="search"
-            placeholder="Search summary, payload, source IP…"
+            placeholder="Search summary, payload, webhook, source IP…"
             autocomplete="off"
             spellcheck={false}
             value={props.query()}
@@ -509,6 +512,7 @@ function EventsView(props) {
       <div class="panel">
         <div class="list-head">
           <span>Event</span>
+          <span>Webhook</span>
           <span>Source</span>
           <span>Type</span>
           <span>Size</span>
@@ -563,6 +567,9 @@ function EventsView(props) {
                           <div class="row-summary">{ev.summary}</div>
                           <div class="row-sub">{ev.subtitle || ""}</div>
                         </div>
+                      </div>
+                      <div class="row-cell c-webhook">
+                        {ev.webhook_name || "—"}
                       </div>
                       <div class="row-cell c-source mono">{ev.source_ip}</div>
                       <div class="row-cell c-type">
@@ -742,6 +749,10 @@ function EventDetail(props) {
                   <dd>{ev().id}</dd>
                 </div>
                 <div class="meta-row">
+                  <dt>Webhook</dt>
+                  <dd>{ev().webhook_name || "—"}</dd>
+                </div>
+                <div class="meta-row">
                   <dt>Received</dt>
                   <dd>{fmtDate(ev().received_at)}</dd>
                 </div>
@@ -788,16 +799,22 @@ function SettingsView(props) {
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
-  const [rotating, setRotating] = createSignal(false);
   const [testing, setTesting] = createSignal(false);
-  let hookInput;
+  const [creatingWebhook, setCreatingWebhook] = createSignal(false);
+  const [busyWebhookId, setBusyWebhookId] = createSignal(null);
+  const [newWebhookName, setNewWebhookName] = createSignal("");
+
+  async function reload() {
+    const data = await api.settings();
+    setSettings(data);
+    return data;
+  }
 
   async function load() {
     setLoading(true);
     setError("");
     try {
-      const data = await api.settings();
-      setSettings(data);
+      const data = await reload();
       setRetention(String(data.retention_days));
     } catch (err) {
       setError(err?.message || "Failed to load settings");
@@ -808,7 +825,7 @@ function SettingsView(props) {
 
   onMount(load);
 
-  const webhookUrl = () => {
+  const webhookUrl = (token) => {
     const current = settings();
     if (!current) return "";
     const configured = (current.webhook_host || "").trim();
@@ -818,33 +835,73 @@ function SettingsView(props) {
     } else {
       base = `http://${configured || window.location.hostname}:${current.webhook_port}`;
     }
-    return `${base}/hook/${current.token}`;
+    return `${base}/hook/${token}`;
   };
 
-  async function copyHook() {
-    const url = webhookUrl();
+  async function copyWebhook(webhook, event) {
+    const url = webhookUrl(webhook.token);
     try {
       await navigator.clipboard.writeText(url);
-      props.toast("Copied webhook URL");
+      props.toast(`Copied ${webhook.name} URL`);
     } catch {
-      hookInput?.select();
+      const input = event.currentTarget
+        .closest(".webhook-item")
+        ?.querySelector("input");
+      input?.select();
       props.toast("Press ⌘C / Ctrl+C to copy");
     }
   }
 
-  async function rotateToken() {
-    if (!confirm("Rotate the webhook token? The old URL stops working immediately.")) {
+  async function createWebhook() {
+    const name = newWebhookName().trim();
+    if (!name) {
+      props.toast("Enter a webhook name");
       return;
     }
-    setRotating(true);
+    setCreatingWebhook(true);
     try {
-      const res = await api.rotateToken();
-      setSettings((current) => (current ? { ...current, token: res.token } : current));
-      props.toast("Token rotated — update your sender URL");
+      const res = await api.createWebhook(name);
+      setNewWebhookName("");
+      await reload();
+      props.toast(`Webhook "${res.webhook.name}" created`);
+    } catch (err) {
+      props.toast(err?.message || "Couldn't create webhook");
+    } finally {
+      setCreatingWebhook(false);
+    }
+  }
+
+  async function rotateWebhook(webhook) {
+    if (
+      !confirm(
+        `Rotate "${webhook.name}"? Its old URL stops working immediately.`
+      )
+    ) {
+      return;
+    }
+    setBusyWebhookId(webhook.id);
+    try {
+      await api.rotateWebhook(webhook.id);
+      await reload();
+      props.toast(`Rotated ${webhook.name} URL`);
     } catch (err) {
       props.toast(err?.message || "Token rotation failed");
     } finally {
-      setRotating(false);
+      setBusyWebhookId(null);
+    }
+  }
+
+  async function deleteWebhook(webhook) {
+    if (!confirm(`Delete "${webhook.name}"? Existing events are kept.`)) return;
+    setBusyWebhookId(webhook.id);
+    try {
+      await api.deleteWebhook(webhook.id);
+      await reload();
+      props.toast(`Webhook "${webhook.name}" deleted`);
+    } catch (err) {
+      props.toast(err?.message || "Couldn't delete webhook");
+    } finally {
+      setBusyWebhookId(null);
     }
   }
 
@@ -921,34 +978,98 @@ function SettingsView(props) {
             <div>
               <div class="card">
                 <div class="card-head">
-                  <h2>Webhook intake</h2>
+                  <h2>Webhooks</h2>
                 </div>
                 <div class="card-body">
-                  <label class="field-label" for="hookUrl">
-                    POST anything to this URL
-                  </label>
-                  <div class="url-box">
-                    <input
-                      class="control"
-                      id="hookUrl"
-                      ref={hookInput}
-                      readonly
-                      value={webhookUrl()}
-                    />
-                    <button class="btn" type="button" onClick={copyHook}>
-                      Copy
-                    </button>
-                    <button
-                      class="btn danger"
-                      type="button"
-                      disabled={rotating()}
-                      onClick={rotateToken}
-                    >
-                      Rotate
-                    </button>
+                  <div class="webhook-list">
+                    <For each={settings().webhooks}>
+                      {(webhook) => (
+                        <div class="webhook-item">
+                          <div class="webhook-item-head">
+                            <div class="webhook-item-title">
+                              <span class="webhook-name">{webhook.name}</span>
+                              <span class="webhook-count">
+                                {webhook.event_count}{" "}
+                                {webhook.event_count === 1 ? "event" : "events"}
+                              </span>
+                            </div>
+                            <div class="webhook-actions">
+                              <button
+                                class="btn sm"
+                                type="button"
+                                onClick={(event) => copyWebhook(webhook, event)}
+                              >
+                                Copy
+                              </button>
+                              <button
+                                class="btn sm"
+                                type="button"
+                                disabled={busyWebhookId() === webhook.id}
+                                onClick={() => rotateWebhook(webhook)}
+                              >
+                                Rotate
+                              </button>
+                              <button
+                                class="btn sm danger"
+                                type="button"
+                                disabled={
+                                  busyWebhookId() === webhook.id ||
+                                  settings().webhooks.length <= 1
+                                }
+                                title={
+                                  settings().webhooks.length <= 1
+                                    ? "Keep at least one webhook"
+                                    : ""
+                                }
+                                onClick={() => deleteWebhook(webhook)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            class="control"
+                            readonly
+                            value={webhookUrl(webhook.token)}
+                          />
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                  <div class="webhook-create">
+                    <label class="field-label" for="newWebhookName">
+                      New webhook
+                    </label>
+                    <div class="url-box">
+                      <input
+                        class="control"
+                        id="newWebhookName"
+                        type="text"
+                        maxlength="80"
+                        placeholder="Name (e.g. UniFi alarms)"
+                        value={newWebhookName()}
+                        onInput={(event) =>
+                          setNewWebhookName(event.currentTarget.value)
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            createWebhook();
+                          }
+                        }}
+                      />
+                      <button
+                        class="btn primary"
+                        type="button"
+                        disabled={creatingWebhook()}
+                        onClick={createWebhook}
+                      >
+                        Create
+                      </button>
+                    </div>
                   </div>
                   <p class="hint">
-                    Any content type up to 64 KB. Keep this URL private.
+                    Any content type up to 64 KB. Keep webhook URLs private.
                   </p>
                 </div>
               </div>
@@ -1029,7 +1150,7 @@ function SettingsView(props) {
                   <h2>About</h2>
                 </div>
                 <div class="card-body note">
-                  <div style="margin-bottom:6px">Even Monitor {settings().version}</div>
+                  <div style="margin-bottom:6px">Event Monitor {settings().version}</div>
                   <div>
                     HA ingress panel · SQLite at <span class="kbd">/data/events.db</span>
                   </div>

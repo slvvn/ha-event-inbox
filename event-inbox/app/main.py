@@ -1,4 +1,4 @@
-"""Even Monitor server: HA-ingress UI/API on :8098 and generic intake on :8099."""
+"""Event Monitor server: HA-ingress UI/API on :8098 and generic intake on :8099."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import html as html_lib
 import json
 import logging
 import os
-import secrets
 import signal
 from typing import Any
 
@@ -20,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from . import db
 
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.8"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 INDEX_FILE = os.path.join(STATIC_DIR, "index.html")
@@ -38,8 +37,8 @@ log = logging.getLogger("event_inbox")
 
 # --- UI + internal API (ingress only) -------------------------------------
 
-ui_app = FastAPI(title="Even Monitor", docs_url=None, redoc_url=None, openapi_url=None)
-hook_app = FastAPI(title="Even Monitor Intake", docs_url=None, redoc_url=None, openapi_url=None)
+ui_app = FastAPI(title="Event Monitor", docs_url=None, redoc_url=None, openapi_url=None)
+hook_app = FastAPI(title="Event Monitor Intake", docs_url=None, redoc_url=None, openapi_url=None)
 
 assets_dir = os.path.join(STATIC_DIR, "assets")
 if os.path.isdir(assets_dir):
@@ -51,7 +50,7 @@ def _render_index(request: Request) -> HTMLResponse:
         with open(INDEX_FILE, encoding="utf-8") as fh:
             html = fh.read()
     except OSError:
-        return HTMLResponse("Even Monitor UI is not built.", status_code=503)
+        return HTMLResponse("Event Monitor UI is not built.", status_code=503)
 
     ingress = (request.headers.get("x-ingress-path") or "").strip().rstrip("/")
     base = f"{ingress}/" if ingress.startswith("/") else "/"
@@ -97,7 +96,7 @@ def api_event(event_id: int) -> dict[str, Any]:
 def api_settings() -> dict[str, Any]:
     return {
         "retention_days": db.get_retention_days(),
-        "token": db.read_token(),
+        "webhooks": db.list_webhooks(),
         "webhook_host": WEBHOOK_HOST,
         "webhook_port": HOOK_PORT,
         "version": APP_VERSION,
@@ -115,10 +114,40 @@ def api_save_settings(payload: SettingsIn) -> dict[str, Any]:
     return {"ok": True, "retention_days": value}
 
 
-@ui_app.post("/api/settings/rotate-token")
-def api_rotate_token() -> dict[str, Any]:
-    token = db.rotate_token()
-    return {"ok": True, "token": token}
+class WebhookIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+@ui_app.get("/api/webhooks")
+def api_webhooks() -> dict[str, Any]:
+    return {"webhooks": db.list_webhooks()}
+
+
+@ui_app.post("/api/webhooks")
+def api_create_webhook(payload: WebhookIn) -> dict[str, Any]:
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Webhook name is required")
+    return {"ok": True, "webhook": db.create_webhook(name)}
+
+
+@ui_app.post("/api/webhooks/{webhook_id}/rotate")
+def api_rotate_webhook(webhook_id: int) -> dict[str, Any]:
+    webhook = db.rotate_webhook_token(webhook_id)
+    if webhook is None:
+        raise HTTPException(status_code=404, detail="Webhook not found")
+    return {"ok": True, "webhook": webhook}
+
+
+@ui_app.delete("/api/webhooks/{webhook_id}")
+def api_delete_webhook(webhook_id: int) -> dict[str, Any]:
+    if db.get_webhook(webhook_id) is None:
+        raise HTTPException(status_code=404, detail="Webhook not found")
+    if db.count_webhooks() <= 1:
+        raise HTTPException(status_code=400, detail="Keep at least one webhook")
+    if not db.delete_webhook(webhook_id):
+        raise HTTPException(status_code=404, detail="Webhook not found")
+    return {"ok": True}
 
 
 @ui_app.post("/api/test-event")
@@ -129,7 +158,12 @@ def api_test_event() -> dict[str, Any]:
         "sent_at": db.now_utc(),
     }
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    event_id = db.insert_event("127.0.0.1", "application/json; charset=utf-8", body)
+    event_id = db.insert_event(
+        "127.0.0.1",
+        "application/json; charset=utf-8",
+        body,
+        webhook_id=db.default_webhook_id(),
+    )
     return {"ok": True, "event_id": event_id}
 
 
@@ -162,8 +196,8 @@ def hook_healthz() -> dict[str, Any]:
 
 @hook_app.post("/hook/{token}")
 async def hook_intake(token: str, request: Request) -> JSONResponse:
-    expected = db.read_token()
-    if not expected or not secrets.compare_digest(token, expected):
+    webhook = db.get_webhook_by_token(token)
+    if webhook is None:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
 
     body = await _read_limited(request, MAX_BODY_BYTES)
@@ -184,15 +218,20 @@ async def hook_intake(token: str, request: Request) -> JSONResponse:
 
     try:
         event_id = await asyncio.to_thread(
-            db.insert_event, source_ip, content_type, body
+            db.insert_event,
+            source_ip,
+            content_type,
+            body,
+            webhook["id"],
         )
     except Exception:
         log.exception("failed to store event")
         return JSONResponse({"ok": False, "error": "storage error"}, status_code=500)
 
     log.info(
-        "event %s received from %s (%s, %d bytes)",
+        "event %s received via %s from %s (%s, %d bytes)",
         event_id,
+        webhook["name"],
         source_ip or "?",
         content_type,
         len(body),
@@ -279,7 +318,7 @@ async def _serve() -> None:
     for task in tasks[2:]:
         task.cancel()
     await asyncio.gather(*tasks[2:], return_exceptions=True)
-    log.info("Even Monitor stopped")
+    log.info("Event Monitor stopped")
 
 
 def main() -> None:

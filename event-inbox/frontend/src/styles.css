@@ -256,7 +256,7 @@ input.control:focus {
 .list-head,
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 118px 118px 64px 96px;
+  grid-template-columns: minmax(0, 1fr) 120px 118px 118px 64px 96px;
   gap: 12px;
   align-items: center;
 }
@@ -564,6 +564,60 @@ pre.code {
   font-family: var(--mono);
   font-size: 12px;
 }
+.webhook-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.webhook-item {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.webhook-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.webhook-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.webhook-item-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.webhook-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.webhook-count {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.webhook-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.webhook-item input.control {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.webhook-create {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
 .hint {
   color: var(--muted);
   font-size: 12px;
@@ -768,6 +822,7 @@ pre.code {
     grid-template-columns: 1fr auto;
     gap: 4px 10px;
   }
+  .row-cell.c-webhook,
   .row-cell.c-source,
   .row-cell.c-type,
   .row-cell.c-size {

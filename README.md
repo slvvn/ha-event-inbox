@@ -1,12 +1,14 @@
-# Even Monitor for Home Assistant
+# Event Monitor for Home Assistant
 
-Generic, local webhook inbox that lives in the Home Assistant sidebar. POST
-any payload (JSON or plain text) to a secret local URL and search/inspect the
-history in a fast, Sentry-like UI.
+Generic, local webhook event monitor that lives in the Home Assistant sidebar.
+POST any payload (JSON or plain text) to a secret local URL and search/inspect
+the history in a fast, Sentry-like UI.
 
 - **Intake:** `POST http://<HA-host>:8099/hook/<token>` — any content type up
   to 64 KB, no schema required
-- **UI:** HA ingress panel **Even Monitor** (authenticated by Home Assistant,
+- **Multiple webhooks:** create separate named URLs/tokens in Settings (e.g.
+  UniFi alarms, backups, scripts); each event records which webhook received it
+- **UI:** HA ingress panel **Event Monitor** (authenticated by Home Assistant,
   UI port 8098 is not exposed on the LAN)
 - **Storage:** SQLite at `/data/events.db`, 90-day retention by default
 - **Stack:** SolidJS + Vite frontend, FastAPI + Uvicorn backend
@@ -15,14 +17,14 @@ history in a fast, Sentry-like UI.
 
 1. Home Assistant → **Settings → Apps → App store → ⋮ → Repositories**
 2. Add `https://github.com/slvvn/ha-event-inbox`
-3. Install **Even Monitor** and start it
-4. Open **Even Monitor** in the sidebar, go to **Settings**, copy the webhook
+3. Install **Event Monitor** and start it
+4. Open **Event Monitor** in the sidebar, go to **Settings**, copy the webhook
    URL and send a test event
 
 ## Use with UniFi Alarm Manager
 
 In the UniFi console create an Alarm Manager alarm and add a **Webhook**
-action with the Even Monitor URL (`http://<HA-host>:8099/hook/<token>`, POST).
+action with the Event Monitor URL (`http://<HA-host>:8099/hook/<token>`, POST).
 Existing Home Assistant alarm notifications can stay as a second action.
 
 The demo payloads work out of the box; UniFi alarms get a "Name — Device"
@@ -39,7 +41,9 @@ summary and best-effort device/policy/traffic fields in the event detail.
 
 - `GET /api/events?q=&range=&page=` — paged event list (UI port, ingress only)
 - `GET /api/events/{id}` — event detail
-- `GET/POST /api/settings`, `POST /api/settings/rotate-token`
+- `GET/POST /api/settings`
+- `GET/POST /api/webhooks`, `POST /api/webhooks/{id}/rotate`,
+  `DELETE /api/webhooks/{id}`
 - `POST /api/test-event`
 - `POST /hook/<token>` — generic intake on port 8099
 - `GET /healthz`

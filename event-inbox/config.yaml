@@ -1,5 +1,5 @@
-name: Even Monitor
-version: "1.0.7"
+name: Event Monitor
+version: "1.0.8"
 slug: event_inbox
 description: Generic webhook event monitor with searchable history
 url: https://github.com/slvvn/ha-event-inbox
@@ -12,7 +12,7 @@ boot: auto
 ingress: true
 ingress_port: 8098
 panel_icon: mdi:inbox-arrow-down
-panel_title: Even Monitor
+panel_title: Event Monitor
 ports:
   8099/tcp: 8099
 ports_description:

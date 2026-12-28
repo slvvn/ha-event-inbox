@@ -1,4 +1,4 @@
-"""SQLite storage, settings and token management for Even Monitor."""
+"""SQLite storage, settings and webhook management for Event Monitor."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from . import extract
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 DB_PATH = os.path.join(DATA_DIR, "events.db")
-TOKEN_PATH = os.path.join(DATA_DIR, "webhook_token")
+LEGACY_TOKEN_PATH = os.path.join(DATA_DIR, "webhook_token")
 OPTIONS_PATH = os.path.join(DATA_DIR, "options.json")
 
 DEFAULT_RETENTION_DAYS = 90
@@ -60,6 +60,57 @@ def ensure_data_dir() -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
 
 
+def _get_setting(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row is not None else None
+
+
+def _set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def new_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def _read_legacy_token() -> str:
+    try:
+        with open(LEGACY_TOKEN_PATH, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _migrate_webhooks(conn: sqlite3.Connection) -> None:
+    """Create a Default webhook from the old single token and link old events."""
+    if _get_setting(conn, "webhooks_migrated") == "1":
+        return
+
+    count = int(conn.execute("SELECT COUNT(*) AS c FROM webhooks").fetchone()["c"])
+    if count == 0:
+        legacy = _read_legacy_token()
+        token = legacy if len(legacy) >= 32 else new_token()
+        cur = conn.execute(
+            "INSERT INTO webhooks(name, token, created_at) VALUES (?, ?, ?)",
+            ("Default", token, now_utc()),
+        )
+        default_id = int(cur.lastrowid)
+    else:
+        row = conn.execute("SELECT id FROM webhooks ORDER BY id LIMIT 1").fetchone()
+        default_id = int(row["id"]) if row is not None else None
+
+    if default_id is not None:
+        conn.execute(
+            "UPDATE events SET webhook_id = ? WHERE webhook_id IS NULL",
+            (default_id,),
+        )
+    _set_setting(conn, "webhooks_migrated", "1")
+
+
 def init_db() -> None:
     ensure_data_dir()
     conn = _connect()
@@ -80,78 +131,136 @@ def init_db() -> None:
                 subtitle TEXT,
                 group_key TEXT
             );
-            CREATE INDEX IF NOT EXISTS idx_events_received_at
-                ON events(received_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_events_group_key
-                ON events(group_key);
+            CREATE TABLE IF NOT EXISTS webhooks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                token TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS idx_events_received_at
+                ON events(received_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_events_group_key
+                ON events(group_key);
             """
         )
+        columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(events)").fetchall()
+        }
+        if "webhook_id" not in columns:
+            conn.execute("ALTER TABLE events ADD COLUMN webhook_id INTEGER")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_webhook_id ON events(webhook_id)"
+        )
+        _migrate_webhooks(conn)
         conn.commit()
     finally:
         conn.close()
-    ensure_token()
 
 
-# --- token ---------------------------------------------------------------
+# --- webhooks ------------------------------------------------------------
 
 
-def new_token() -> str:
-    return secrets.token_urlsafe(32)
+def list_webhooks() -> list[dict[str, Any]]:
+    with _db() as conn:
+        rows = conn.execute(
+            """
+            SELECT w.id, w.name, w.token, w.created_at,
+                   COUNT(e.id) AS event_count,
+                   MAX(e.received_at) AS last_received_at
+            FROM webhooks w
+            LEFT JOIN events e ON e.webhook_id = w.id
+            GROUP BY w.id
+            ORDER BY w.id
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
-def _write_token(token: str) -> None:
-    ensure_data_dir()
-    tmp = TOKEN_PATH + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(token)
-    os.replace(tmp, TOKEN_PATH)
-    try:
-        os.chmod(TOKEN_PATH, 0o600)
-    except OSError:
-        pass
+def get_webhook(webhook_id: int) -> dict[str, Any] | None:
+    with _db() as conn:
+        row = conn.execute(
+            """
+            SELECT w.id, w.name, w.token, w.created_at,
+                   COUNT(e.id) AS event_count,
+                   MAX(e.received_at) AS last_received_at
+            FROM webhooks w
+            LEFT JOIN events e ON e.webhook_id = w.id
+            WHERE w.id = ?
+            GROUP BY w.id
+            """,
+            (webhook_id,),
+        ).fetchone()
+    return dict(row) if row is not None else None
 
 
-def ensure_token() -> str:
-    token = read_token()
-    if len(token) < 32:
-        token = new_token()
-        _write_token(token)
-    return token
+def get_webhook_by_token(token: str) -> dict[str, Any] | None:
+    if not token:
+        return None
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT id, name, token, created_at FROM webhooks WHERE token = ?",
+            (token,),
+        ).fetchone()
+    return dict(row) if row is not None else None
 
 
-def read_token() -> str:
-    try:
-        with open(TOKEN_PATH, encoding="utf-8") as fh:
-            return fh.read().strip()
-    except OSError:
-        return ""
-
-
-def rotate_token() -> str:
+def create_webhook(name: str) -> dict[str, Any]:
     token = new_token()
-    _write_token(token)
-    return token
+    with _db() as conn:
+        cur = conn.execute(
+            "INSERT INTO webhooks(name, token, created_at) VALUES (?, ?, ?)",
+            (name, token, now_utc()),
+        )
+        webhook_id = int(cur.lastrowid)
+    webhook = get_webhook(webhook_id)
+    assert webhook is not None
+    return webhook
+
+
+def rotate_webhook_token(webhook_id: int) -> dict[str, Any] | None:
+    token = new_token()
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE webhooks SET token = ? WHERE id = ?",
+            (token, webhook_id),
+        )
+        if cur.rowcount == 0:
+            return None
+    return get_webhook(webhook_id)
+
+
+def delete_webhook(webhook_id: int) -> bool:
+    with _db() as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM webhooks WHERE id = ?", (webhook_id,)
+        ).fetchone()
+        if exists is None:
+            return False
+        conn.execute(
+            "UPDATE events SET webhook_id = NULL WHERE webhook_id = ?",
+            (webhook_id,),
+        )
+        conn.execute("DELETE FROM webhooks WHERE id = ?", (webhook_id,))
+    return True
+
+
+def count_webhooks() -> int:
+    with _db() as conn:
+        row = conn.execute("SELECT COUNT(*) AS c FROM webhooks").fetchone()
+    return int(row["c"])
+
+
+def default_webhook_id() -> int | None:
+    with _db() as conn:
+        row = conn.execute("SELECT id FROM webhooks ORDER BY id LIMIT 1").fetchone()
+    return int(row["id"]) if row is not None else None
 
 
 # --- settings ------------------------------------------------------------
-
-
-def _get_setting(conn: sqlite3.Connection, key: str) -> str | None:
-    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-    return str(row["value"]) if row is not None else None
-
-
-def _set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
-    conn.execute(
-        "INSERT INTO settings(key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (key, value),
-    )
 
 
 def _default_retention_days() -> int:
@@ -191,6 +300,7 @@ def insert_event(
     source_ip: str,
     content_type: str,
     body: bytes,
+    webhook_id: int | None = None,
     received_at: str | None = None,
 ) -> int:
     received_at = received_at or now_utc()
@@ -205,8 +315,8 @@ def insert_event(
             """
             INSERT INTO events
                 (received_at, source_ip, content_type, size_bytes,
-                 body_text, body_json, summary, subtitle)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 body_text, body_json, summary, subtitle, webhook_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 received_at,
@@ -217,6 +327,7 @@ def insert_event(
                 body_json,
                 summary,
                 subtitle,
+                webhook_id,
             ),
         )
         return int(cur.lastrowid)
@@ -241,39 +352,44 @@ def list_events(
         cutoff = (
             datetime.now(timezone.utc) - timedelta(days=int(days))
         ).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        where.append("received_at >= ?")
+        where.append("e.received_at >= ?")
         params.append(cutoff)
 
     query = (q or "").strip().lower()
     if query:
         pattern = "%" + _escape_like(query) + "%"
         clause = (
-            "(lower(summary) LIKE ? ESCAPE '\\' "
-            "OR lower(coalesce(subtitle, '')) LIKE ? ESCAPE '\\' "
-            "OR lower(body_text) LIKE ? ESCAPE '\\' "
-            "OR lower(coalesce(source_ip, '')) LIKE ? ESCAPE '\\' "
-            "OR lower(coalesce(content_type, '')) LIKE ? ESCAPE '\\')"
+            "(lower(e.summary) LIKE ? ESCAPE '\\' "
+            "OR lower(coalesce(e.subtitle, '')) LIKE ? ESCAPE '\\' "
+            "OR lower(e.body_text) LIKE ? ESCAPE '\\' "
+            "OR lower(coalesce(e.source_ip, '')) LIKE ? ESCAPE '\\' "
+            "OR lower(coalesce(e.content_type, '')) LIKE ? ESCAPE '\\' "
+            "OR lower(coalesce(w.name, '')) LIKE ? ESCAPE '\\')"
         )
         where.append(clause)
-        params.extend([pattern] * 5)
+        params.extend([pattern] * 6)
 
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+    from_sql = (
+        "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
+    )
 
     with _db() as conn:
         total = int(
             conn.execute(
-                f"SELECT COUNT(*) AS c FROM events {where_sql}", params
+                f"SELECT COUNT(*) AS c {from_sql} {where_sql}", params
             ).fetchone()["c"]
         )
         total_pages = max(1, (total + page_size - 1) // page_size)
         page = min(page, total_pages)
         rows = conn.execute(
             f"""
-            SELECT id, received_at, source_ip, content_type, size_bytes,
-                   summary, subtitle
-            FROM events
+            SELECT e.id, e.received_at, e.source_ip, e.content_type,
+                   e.size_bytes, e.summary, e.subtitle, e.webhook_id,
+                   w.name AS webhook_name
+            {from_sql}
             {where_sql}
-            ORDER BY received_at DESC, id DESC
+            ORDER BY e.received_at DESC, e.id DESC
             LIMIT ? OFFSET ?
             """,
             params + [page_size, (page - 1) * page_size],
@@ -290,7 +406,15 @@ def list_events(
 
 def get_event(event_id: int) -> dict[str, Any] | None:
     with _db() as conn:
-        row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+        row = conn.execute(
+            """
+            SELECT e.*, w.name AS webhook_name
+            FROM events e
+            LEFT JOIN webhooks w ON w.id = e.webhook_id
+            WHERE e.id = ?
+            """,
+            (event_id,),
+        ).fetchone()
     if row is None:
         return None
     item = dict(row)
