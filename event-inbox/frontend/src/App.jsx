@@ -1191,6 +1191,36 @@ function EventDetail(props) {
       (bucket) => time >= bucket.start && time <= bucket.end + 1
     );
   });
+  const visibleHistogram = createMemo(() => {
+    const hist = groupHistogram();
+    const all = hist.buckets;
+    let lastNonEmpty = -1;
+    all.forEach((bucket, index) => {
+      if (bucket.count > 0) lastNonEmpty = index;
+    });
+    const endLimit = lastNonEmpty >= 0 ? lastNonEmpty + 1 : all.length;
+    const size = Math.min(10, endLimit);
+    const current = currentBucketIndex();
+    let startIndex =
+      current >= 0 ? current - Math.floor(size / 2) : endLimit - size;
+    startIndex = Math.max(0, Math.min(startIndex, endLimit - size));
+    const buckets = all.slice(startIndex, startIndex + size);
+    const event = ev();
+    const time = event ? Date.parse(event.received_at) : NaN;
+    const currentIndex = Number.isFinite(time)
+      ? buckets.findIndex(
+          (bucket) => time >= bucket.start && time <= bucket.end + 1
+        )
+      : -1;
+    return {
+      buckets,
+      start: buckets.length ? buckets[0].start : hist.start,
+      end: buckets.length ? buckets[buckets.length - 1].end : hist.end,
+      max: Math.max(1, ...buckets.map((bucket) => bucket.count)),
+      total: buckets.reduce((sum, bucket) => sum + bucket.count, 0),
+      currentIndex,
+    };
+  });
   const olderEvent = () => {
     const index = groupIndex();
     return index >= 0 ? groupEvents()[index + 1] || null : null;
@@ -1379,11 +1409,11 @@ function EventDetail(props) {
               <div
                 class="occ-spark"
                 role="img"
-                aria-label={`${groupTotal()} occurrences from ${fmtShortDate(groupHistogram().start)} to ${fmtShortDate(groupHistogram().end)}; peak ${groupHistogram().max} per bucket`}
+                aria-label={`${groupTotal()} occurrences in group; showing last ${visibleHistogram().buckets.length} cycles from ${fmtShortDate(visibleHistogram().start)} to ${fmtShortDate(visibleHistogram().end)}; ${visibleHistogram().total} events in view; peak ${visibleHistogram().max} per bucket`}
               >
-                <For each={groupHistogram().buckets}>
+                <For each={visibleHistogram().buckets}>
                   {(bucket, index) => {
-                    const max = () => groupHistogram().max || 1;
+                    const max = () => visibleHistogram().max || 1;
                     const intensity = () =>
                       bucket.count
                         ? Math.round(
@@ -1395,7 +1425,7 @@ function EventDetail(props) {
                         class="mini-bar"
                         classList={{
                           zero: bucket.count === 0,
-                          current: index() === currentBucketIndex(),
+                          current: index() === visibleHistogram().currentIndex,
                         }}
                         style={`height:${
                           bucket.count
@@ -1407,7 +1437,11 @@ function EventDetail(props) {
                         }%;--intensity:${intensity()}%`}
                         title={`${bucket.count} ${
                           bucket.count === 1 ? "event" : "events"
-                        }${index() === currentBucketIndex() ? " (current event)" : ""}`}
+                        }${
+                          index() === visibleHistogram().currentIndex
+                            ? " (current event)"
+                            : ""
+                        }`}
                       />
                     );
                   }}
