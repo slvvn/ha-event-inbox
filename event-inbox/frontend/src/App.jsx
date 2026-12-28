@@ -1101,20 +1101,30 @@ function EventsView(props) {
   );
 }
 
+function distributionPctLabel(count, total, multiple) {
+  if (!total) return "0%";
+  const rounded = Math.round((count / total) * 100);
+  if (rounded < 1) return "<1%";
+  if (multiple && rounded >= 100) return ">99%";
+  return `${rounded}%`;
+}
+
 function DistributionValue(props) {
+  const rawPct = () => (props.total ? (props.count / props.total) * 100 : 0);
   return (
-    <li class="dist-value">
-      <div class="dist-value-row">
-        <span class="dist-value-label" title={props.value}>
-          {props.value}
-        </span>
-        <span class="dist-value-stat">
-          {props.count} · {props.pct}%
-        </span>
-      </div>
-      <div class="dist-bar" aria-hidden="true">
-        <span style={`width:${Math.max(props.pct, 2)}%`} />
-      </div>
+    <li class="dist-row">
+      <span class="dist-val" title={props.value}>
+        {props.value}
+      </span>
+      <span
+        class="dist-pct"
+        title={`${props.count} of ${props.total} occurrences`}
+      >
+        {distributionPctLabel(props.count, props.total, props.multiple)}
+      </span>
+      <span class="dist-bar" aria-hidden="true">
+        <span style={`width:${Math.max(rawPct(), 2)}%`} />
+      </span>
     </li>
   );
 }
@@ -1126,7 +1136,8 @@ function DistributionValues(props) {
         <DistributionValue
           value={value.value}
           count={value.count}
-          pct={value.pct}
+          total={props.total}
+          multiple={props.multiple}
         />
       )}
     </For>
@@ -1291,11 +1302,7 @@ function EventDetail(props) {
         return {
           key,
           total,
-          values: sorted.map(([value, count]) => ({
-            value,
-            count,
-            pct: total ? Math.max(1, Math.round((count / total) * 100)) : 0,
-          })),
+          values: sorted.map(([value, count]) => ({ value, count })),
         };
       })
       .filter((entry) => entry.total > 0);
@@ -1524,38 +1531,61 @@ function EventDetail(props) {
                   <h2 class="side-title">Summary distribution</h2>
                   <div class="dist-list">
                     <For each={summaryDistribution()}>
-                      {(entry) => (
-                        <div class="dist-key">
-                          <div class="dist-key-head">
-                            <span class="dist-key-name" title={entry.key}>
-                              {entry.key}
-                            </span>
-                            <span
-                              class="dist-key-total"
-                              title={`${entry.total} occurrences include this field`}
-                            >
-                              {entry.total}
-                            </span>
+                      {(entry) => {
+                        const topValues = entry.values.slice(0, 3);
+                        const otherValues = entry.values.slice(3);
+                        const otherCount = otherValues.reduce(
+                          (sum, item) => sum + item.count,
+                          0
+                        );
+                        const otherRawPct = entry.total
+                          ? (otherCount / entry.total) * 100
+                          : 0;
+                        return (
+                          <div class="dist-key">
+                            <div class="dist-key-head">
+                              <span class="dist-key-name" title={entry.key}>
+                                {entry.key}
+                              </span>
+                            </div>
+                            <ul class="dist-rows">
+                              <DistributionValues
+                                values={topValues}
+                                total={entry.total}
+                                multiple={entry.values.length > 1}
+                              />
+                            </ul>
+                            <Show when={otherValues.length > 0}>
+                              <details class="dist-other">
+                                <summary
+                                  title={`${otherCount} of ${entry.total} occurrences across ${otherValues.length} other values`}
+                                >
+                                  <span class="dist-val">Other</span>
+                                  <span class="dist-pct">
+                                    {distributionPctLabel(
+                                      otherCount,
+                                      entry.total,
+                                      true
+                                    )}
+                                  </span>
+                                  <span class="dist-bar" aria-hidden="true">
+                                    <span
+                                      style={`width:${Math.max(otherRawPct, 2)}%`}
+                                    />
+                                  </span>
+                                </summary>
+                                <ul class="dist-rows dist-other-rows">
+                                  <DistributionValues
+                                    values={otherValues}
+                                    total={entry.total}
+                                    multiple={true}
+                                  />
+                                </ul>
+                              </details>
+                            </Show>
                           </div>
-                          <ul class="dist-values">
-                            <DistributionValues
-                              values={entry.values.slice(0, 5)}
-                            />
-                          </ul>
-                          <Show when={entry.values.length > 5}>
-                            <details class="dist-more">
-                              <summary>
-                                Show {entry.values.length - 5} more
-                              </summary>
-                              <ul class="dist-values">
-                                <DistributionValues
-                                  values={entry.values.slice(5)}
-                                />
-                              </ul>
-                            </details>
-                          </Show>
-                        </div>
-                      )}
+                        );
+                      }}
                     </For>
                   </div>
                 </div>
