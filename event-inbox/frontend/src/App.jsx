@@ -47,6 +47,7 @@ function parseRoute() {
     name: "events",
     query: params.get("q") || "",
     range: RANGES.includes(rangeParam) ? rangeParam : DEFAULT_RANGE,
+    webhook: params.get("webhook") || "",
     page: Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1,
   };
 }
@@ -56,12 +57,26 @@ function resolveUrl(relative) {
   return url.pathname + url.search;
 }
 
+function parseWebhookFilter(text, allowAtEnd = false) {
+  const trailing = allowAtEnd ? "(?=\\s|$)" : "(?=\\s)";
+  const re = new RegExp(`(?:^|\\s)webhook:(?:"([^"]+)"|(\\S+))${trailing}`, "i");
+  const match = text.match(re);
+  if (!match) return null;
+  const webhook = (match[1] || match[2] || "").trim();
+  if (!webhook) return null;
+  const rest = (text.slice(0, match.index) + " " + text.slice(match.index + match[0].length))
+    .replace(/\s+/g, " ")
+    .trim();
+  return { webhook, query: rest };
+}
+
 function App() {
   const [view, setView] = createSignal("events");
   const [selectedId, setSelectedId] = createSignal(null);
 
   const [query, setQuery] = createSignal("");
   const [range, setRange] = createSignal(DEFAULT_RANGE);
+  const [webhook, setWebhook] = createSignal("");
   const [page, setPage] = createSignal(1);
   const [refresh, setRefresh] = createSignal(0);
 
@@ -81,6 +96,7 @@ function App() {
     const q = query().trim();
     if (q) params.set("q", q);
     if (range() !== DEFAULT_RANGE) params.set("range", range());
+    if (webhook()) params.set("webhook", webhook());
     if (page() > 1) params.set("page", String(page()));
     const qs = params.toString();
     return "./" + (qs ? "?" + qs : "");
@@ -96,6 +112,7 @@ function App() {
     } else {
       setQuery(route.query);
       setRange(route.range);
+      setWebhook(route.webhook);
       setPage(route.page);
       setSelectedId(null);
       setView("events");
@@ -196,6 +213,8 @@ function App() {
             setQuery={setQuery}
             range={range}
             setRange={setRange}
+            webhook={webhook}
+            setWebhook={setWebhook}
             page={page}
             setPage={setPage}
             refresh={refresh}
@@ -485,6 +504,7 @@ function EventsView(props) {
       const res = await api.events({
         q: props.query().trim(),
         range: props.range(),
+        webhook: props.webhook(),
         page: props.page(),
       });
       if (mySeq !== seq) return;
@@ -500,6 +520,7 @@ function EventsView(props) {
   createEffect(() => {
     props.query();
     props.range();
+    props.webhook();
     props.page();
     props.refresh();
     clearTimeout(debounceTimer);
@@ -518,9 +539,58 @@ function EventsView(props) {
   const totalPages = () => data()?.total_pages ?? 1;
   const currentPage = () => data()?.page ?? props.page();
 
-  function onSearchInput(event) {
-    props.setQuery(event.currentTarget.value);
+  let searchInput;
+
+  function filterWebhook(name) {
+    props.setWebhook(props.webhook() === name ? "" : name);
     props.setPage(1);
+  }
+
+  function removeWebhook() {
+    props.setWebhook("");
+    props.setPage(1);
+  }
+
+  function applyWebhookToken(value, allowAtEnd) {
+    const parsed = parseWebhookFilter(value, allowAtEnd);
+    if (!parsed) return null;
+    props.setWebhook(parsed.webhook);
+    props.setQuery(parsed.query);
+    props.setPage(1);
+    return parsed;
+  }
+
+  function onSearchInput(event) {
+    const value = event.currentTarget.value;
+    const parsed = applyWebhookToken(value, false);
+    if (parsed) {
+      event.currentTarget.value = parsed.query;
+      return;
+    }
+    props.setQuery(value);
+    props.setPage(1);
+  }
+
+  function onSearchKeyDown(event) {
+    if (event.key === "Enter") {
+      const parsed = applyWebhookToken(event.currentTarget.value, true);
+      if (parsed) {
+        event.preventDefault();
+        event.currentTarget.value = parsed.query;
+      }
+    } else if (
+      event.key === "Backspace" &&
+      !event.currentTarget.value &&
+      props.webhook()
+    ) {
+      event.preventDefault();
+      removeWebhook();
+    }
+  }
+
+  function focusSearch(event) {
+    if (event.target.closest(".search-token")) return;
+    searchInput?.focus();
   }
 
   function onRangeChange(event) {
@@ -537,7 +607,7 @@ function EventsView(props) {
       </div>
 
       <div class="toolbar">
-        <label class="search">
+        <div class="search" onClick={focusSearch}>
           <svg
             width="15"
             height="15"
@@ -550,15 +620,46 @@ function EventsView(props) {
             <circle cx="11" cy="11" r="7" />
             <path d="m20 20-3.5-3.5" />
           </svg>
+          <Show when={props.webhook()}>
+            <span class="search-token" title={`Webhook: ${props.webhook()}`}>
+              <span class="search-token-key">webhook:</span>
+              <span class="search-token-value">{props.webhook()}</span>
+              <button
+                type="button"
+                class="search-token-remove"
+                aria-label={`Remove webhook filter ${props.webhook()}`}
+                onClick={removeWebhook}
+              >
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                >
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              </button>
+            </span>
+          </Show>
           <input
+            ref={searchInput}
             type="search"
-            placeholder="Search summary, payload, webhook, source IP…"
+            placeholder={
+              props.webhook()
+                ? `Search in ${props.webhook()}…`
+                : "Search or filter webhook:UniFi…"
+            }
             autocomplete="off"
             spellcheck={false}
             value={props.query()}
             onInput={onSearchInput}
+            onKeyDown={onSearchKeyDown}
           />
-        </label>
+        </div>
         <select
           class="control"
           aria-label="Time range"
@@ -640,12 +741,23 @@ function EventsView(props) {
                           <div class="row-summary-line">
                             <span class="row-summary">{ev.summary}</span>
                             <Show when={ev.webhook_name}>
-                              <span
+                              <button
+                                type="button"
                                 class="webhook-tag"
+                                classList={{
+                                  active: props.webhook() === ev.webhook_name,
+                                }}
                                 style={`--tag-color:${webhookColor(ev.webhook_name, ev.webhook_id)}`}
+                                title={`Filter by ${ev.webhook_name}`}
+                                aria-pressed={props.webhook() === ev.webhook_name}
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  filterWebhook(ev.webhook_name);
+                                }}
                               >
                                 {ev.webhook_name}
-                              </span>
+                              </button>
                             </Show>
                           </div>
                           <div class="row-sub">{ev.subtitle || ""}</div>

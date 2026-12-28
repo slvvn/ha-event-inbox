@@ -33,6 +33,7 @@ async def list_events(
     q: str = "",
     range_days: int | None = None,
     range_hours: int | None = None,
+    webhook: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> dict[str, Any]:
@@ -41,6 +42,7 @@ async def list_events(
     q searches summary, payload text, source IP, content type and webhook name.
     range_days limits results to the last N days (optional).
     range_hours limits results to the last N hours (optional, takes precedence over range_days).
+    webhook filters to events received by that webhook name.
     page is 1-based; page_size is clamped to 1-100.
     """
     hours = int(range_hours) if range_hours and int(range_hours) > 0 else None
@@ -54,6 +56,7 @@ async def list_events(
             q=q or "",
             days=days,
             hours=hours,
+            webhook=webhook,
             page=max(1, int(page or 1)),
             page_size=max(1, min(100, int(page_size or 50))),
         )

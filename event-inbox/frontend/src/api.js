@@ -27,10 +27,11 @@ async function request(path, options = {}) {
 }
 
 export const api = {
-  events({ q = "", range = "", page = 1 } = {}) {
+  events({ q = "", range = "", webhook = "", page = 1 } = {}) {
     const params = new URLSearchParams();
     if (q) params.set("q", q);
     if (range && range !== "all") params.set("range", range);
+    if (webhook) params.set("webhook", webhook);
     if (page > 1) params.set("page", String(page));
     const qs = params.toString();
     return request("api/events" + (qs ? "?" + qs : ""));

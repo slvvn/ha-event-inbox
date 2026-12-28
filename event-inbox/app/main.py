@@ -78,6 +78,7 @@ class SettingsIn(BaseModel):
 def api_events(
     q: str = "",
     range: str | None = None,
+    webhook: str | None = None,
     page: int = 1,
 ) -> dict[str, Any]:
     days: int | None = None
@@ -90,7 +91,13 @@ def api_events(
             pass
         elif value.isdigit():
             days = int(value)
-    return db.list_events(q=q, days=days, hours=hours, page=max(1, page))
+    return db.list_events(
+        q=q,
+        days=days,
+        hours=hours,
+        webhook=webhook,
+        page=max(1, page),
+    )
 
 
 @ui_app.get("/api/events/{event_id}")

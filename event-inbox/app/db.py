@@ -383,6 +383,7 @@ def list_events(
     hours: int | None = None,
     page: int = 1,
     page_size: int = PAGE_SIZE,
+    webhook: str | None = None,
 ) -> dict[str, Any]:
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
@@ -400,6 +401,11 @@ def list_events(
         ).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         where.append("e.received_at >= ?")
         params.append(cutoff)
+
+    webhook_name = (webhook or "").strip()
+    if webhook_name:
+        where.append("lower(coalesce(w.name, '')) = lower(?)")
+        params.append(webhook_name)
 
     query = (q or "").strip().lower()
     if query:
