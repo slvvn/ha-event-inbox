@@ -90,6 +90,98 @@ export function buildEventHistogram(events, range, now = Date.now(), bucketCount
   };
 }
 
+function cssColorLuminance(value) {
+  const text = String(value || "").trim();
+  let rgb = null;
+  const hex = text.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    const h =
+      hex[1].length === 3
+        ? hex[1].split("").map((c) => c + c).join("")
+        : hex[1];
+    rgb = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  } else {
+    const match = text.match(/rgba?\(([^)]+)\)/i);
+    if (match) {
+      const parts = match[1].split(/[,\s/]+/).map(Number).filter(Number.isFinite);
+      if (parts.length >= 3) rgb = parts.slice(0, 3);
+    }
+  }
+  if (!rgb) return null;
+  const [r, g, b] = rgb.map((c) => {
+    const value = Math.max(0, Math.min(255, c)) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function detectHostTheme() {
+  try {
+    if (!window.parent || window.parent === window) return null;
+    const doc = window.parent.document;
+    if (!doc || !doc.documentElement) return null;
+    const style = window.parent.getComputedStyle(doc.documentElement);
+    const scheme = String(
+      style.colorScheme || style.getPropertyValue("color-scheme") || ""
+    ).toLowerCase();
+    if (scheme.includes("dark") && !scheme.includes("light")) return "dark";
+    if (scheme.includes("light") && !scheme.includes("dark")) return "light";
+    let bg =
+      style.getPropertyValue("--primary-background-color") ||
+      style.getPropertyValue("--card-background-color");
+    if (!bg && doc.body) {
+      bg = window.parent.getComputedStyle(doc.body).backgroundColor;
+    }
+    const luminance = cssColorLuminance(bg);
+    if (luminance !== null) return luminance < 0.35 ? "dark" : "light";
+  } catch {
+    // Cross-origin or unavailable parent document.
+  }
+  return null;
+}
+
+export function watchThemeChanges(callback) {
+  const cleanups = [];
+  try {
+    if (window.parent && window.parent !== window) {
+      const doc = window.parent.document;
+      if (doc && doc.documentElement) {
+        const observer = new MutationObserver(callback);
+        observer.observe(doc.documentElement, { attributes: true });
+        if (doc.head) {
+          observer.observe(doc.head, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+            attributes: true,
+          });
+        }
+        cleanups.push(() => observer.disconnect());
+      }
+    }
+  } catch {
+    // Parent not accessible.
+  }
+  try {
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (media?.addEventListener) {
+      media.addEventListener("change", callback);
+      cleanups.push(() => media.removeEventListener("change", callback));
+    }
+  } catch {
+    // matchMedia unavailable.
+  }
+  return () => {
+    for (const cleanup of cleanups) {
+      try {
+        cleanup();
+      } catch {
+        // ignore
+      }
+    }
+  };
+}
+
 export function fmtBytes(n) {
   const value = Number(n) || 0;
   if (value < 1024) return value + " B";

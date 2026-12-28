@@ -26,8 +26,12 @@ PAGE_SIZE = 50
 
 
 def now_utc() -> str:
+    return _epoch_to_iso(datetime.now(timezone.utc).timestamp())
+
+
+def _epoch_to_iso(epoch: float) -> str:
     return (
-        datetime.now(timezone.utc)
+        datetime.fromtimestamp(epoch, timezone.utc)
         .isoformat(timespec="milliseconds")
         .replace("+00:00", "Z")
     )
@@ -595,6 +599,8 @@ def list_groups(
         "page": page,
         "page_size": page_size,
         "total_pages": total_pages,
+        "histogram_start": _epoch_to_iso(start_epoch),
+        "histogram_end": _epoch_to_iso(end_epoch),
     }
 
 

@@ -4,6 +4,51 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Event Monitor</title>
+    <script>
+      (function () {
+        function luminance(value) {
+          var text = String(value || "").trim();
+          var parts = null;
+          var hex = text.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+          if (hex) {
+            var h =
+              hex[1].length === 3
+                ? hex[1].split("").map(function (c) { return c + c; }).join("")
+                : hex[1];
+            parts = [0, 2, 4].map(function (i) { return parseInt(h.slice(i, i + 2), 16); });
+          } else {
+            var m = text.match(/rgba?\(([^)]+)\)/i);
+            if (m) {
+              var p = m[1].split(/[,\s\/]+/).map(Number).filter(Number.isFinite);
+              if (p.length >= 3) parts = p.slice(0, 3);
+            }
+          }
+          if (!parts) return null;
+          var lin = parts.map(function (c) {
+            var v = Math.max(0, Math.min(255, c)) / 255;
+            return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        }
+        function hostTheme() {
+          try {
+            if (!window.parent || window.parent === window) return null;
+            var doc = window.parent.document;
+            var style = window.parent.getComputedStyle(doc.documentElement);
+            var scheme = String(style.colorScheme || style.getPropertyValue("color-scheme") || "").toLowerCase();
+            if (scheme.indexOf("dark") !== -1 && scheme.indexOf("light") === -1) return "dark";
+            if (scheme.indexOf("light") !== -1 && scheme.indexOf("dark") === -1) return "light";
+            var bg = style.getPropertyValue("--primary-background-color") || style.getPropertyValue("--card-background-color");
+            if (!bg && doc.body) bg = window.parent.getComputedStyle(doc.body).backgroundColor;
+            var lum = luminance(bg);
+            if (lum !== null) return lum < 0.35 ? "dark" : "light";
+          } catch (e) {}
+          return null;
+        }
+        var system = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", hostTheme() || system);
+      })();
+    </script>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2303a9f4' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 12h-6l-2 3h-4l-2-3H2'/%3E%3Cpath d='M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z'/%3E%3C/svg%3E"

@@ -10,6 +10,7 @@ import {
 import { api } from "./api";
 import {
   buildEventHistogram,
+  detectHostTheme,
   extractFields,
   flattenPayload,
   fmtBytes,
@@ -19,6 +20,7 @@ import {
   kindOf,
   prettyText,
   relTime,
+  watchThemeChanges,
   webhookColor,
 } from "./utils";
 
@@ -210,12 +212,29 @@ function App() {
     }
   });
 
+  function applyTheme() {
+    const host = detectHostTheme();
+    const system = window.matchMedia?.("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+    document.documentElement.setAttribute("data-theme", host || system);
+  }
+
   const onPopState = () => applyLocation();
+  let stopThemeWatch = () => {};
+  const onFocus = () => applyTheme();
   onMount(() => {
     appMounted = true;
+    applyTheme();
+    stopThemeWatch = watchThemeChanges(applyTheme);
     window.addEventListener("popstate", onPopState);
+    window.addEventListener("focus", onFocus);
   });
-  onCleanup(() => window.removeEventListener("popstate", onPopState));
+  onCleanup(() => {
+    stopThemeWatch();
+    window.removeEventListener("popstate", onPopState);
+    window.removeEventListener("focus", onFocus);
+  });
 
   return (
     <>
@@ -634,6 +653,25 @@ function EventsView(props) {
   const total = () => data()?.total ?? 0;
   const totalPages = () => data()?.total_pages ?? 1;
   const currentPage = () => data()?.page ?? props.page();
+  const histogramWindow = () => {
+    const current = data();
+    const start = Date.parse(current?.histogram_start || "");
+    const end = Date.parse(current?.histogram_end || "");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      return null;
+    }
+    return { start, end, step: (end - start) / 24 };
+  };
+
+  function bucketRange(index) {
+    const win = histogramWindow();
+    if (!win) return null;
+    return {
+      start: win.start + index * win.step,
+      end: win.start + (index + 1) * win.step,
+    };
+  }
+
   const hasFilters = () =>
     !!(props.query().trim() || props.webhook() || props.range() !== DEFAULT_RANGE);
 
@@ -860,6 +898,9 @@ function EventsView(props) {
                   const href = `events/${group.latest_event_id}`;
                   const histogram = group.histogram || [];
                   const maxCount = Math.max(1, ...histogram);
+                  const nonZeroBuckets = histogram
+                    .map((count, index) => ({ count, index }))
+                    .filter((bucket) => bucket.count > 0);
                   return (
                     <div class="row group-row">
                       <a
@@ -898,30 +939,62 @@ function EventsView(props) {
                           <div class="row-sub">{group.subtitle || ""}</div>
                         </div>
                       </div>
-                      <div
-                        class="group-mini-bars"
-                        role="img"
-                        aria-label={`${group.event_count} occurrences over the selected time range; peak ${maxCount} per bucket`}
-                      >
-                        <For each={histogram}>
-                          {(count) => (
-                            <span
-                              class="mini-bar"
-                              classList={{ zero: count === 0 }}
-                              style={`height:${
-                                count
-                                  ? Math.max(
-                                      8,
-                                      Math.round((count / maxCount) * 100)
-                                    )
-                                  : 2
-                              }%`}
-                              title={`${count} ${
-                                count === 1 ? "event" : "events"
-                              }`}
-                            />
-                          )}
-                        </For>
+                      <div class="group-chart-cell">
+                        <details class="trend-details">
+                          <summary
+                            class="trend-summary"
+                            aria-label={`${group.event_count} occurrences over the selected time range; peak ${maxCount} per bucket. Show breakdown`}
+                          >
+                            <span class="group-mini-bars" aria-hidden="true">
+                              <For each={histogram}>
+                                {(count) => (
+                                  <span
+                                    class="mini-bar"
+                                    classList={{ zero: count === 0 }}
+                                    style={`height:${
+                                      count
+                                        ? Math.max(
+                                            8,
+                                            Math.round(
+                                              (count / maxCount) * 100
+                                            )
+                                          )
+                                        : 2
+                                    }%`}
+                                    title={`${count} ${
+                                      count === 1 ? "event" : "events"
+                                    }`}
+                                  />
+                                )}
+                              </For>
+                            </span>
+                          </summary>
+                          <div class="trend-popover">
+                            <div class="trend-popover-title">
+                              Occurrences over time
+                            </div>
+                            <div class="trend-popover-meta">
+                              {group.event_count} total · peak {maxCount}
+                            </div>
+                            <ul class="trend-buckets">
+                              <For each={nonZeroBuckets}>
+                                {({ count, index }) => {
+                                  const range = bucketRange(index);
+                                  return (
+                                    <li>
+                                      <span>
+                                        {range
+                                          ? `${fmtShortDate(range.start)} – ${fmtShortDate(range.end)}`
+                                          : `Bucket ${index + 1}`}
+                                      </span>
+                                      <b>{count}</b>
+                                    </li>
+                                  );
+                                }}
+                              </For>
+                            </ul>
+                          </div>
+                        </details>
                       </div>
                       <div class="group-count-cell">
                         <span
@@ -1080,6 +1153,27 @@ function EventDetail(props) {
   const showTable = () => !!ev() && ev().is_json && !raw();
   const payloadRows = () =>
     ev() && ev().is_json ? flattenPayload(ev().body_json) : [];
+  const showSummary = () => {
+    const event = ev();
+    if (!event || !event.is_json || fields().length === 0) return false;
+    const body = event.body_json;
+    return (
+      !!body &&
+      typeof body === "object" &&
+      !Array.isArray(body) &&
+      Object.values(body).some(
+        (value) => value !== null && typeof value === "object"
+      )
+    );
+  };
+  const lastSeenInGroup = () => {
+    const list = groupEvents();
+    return list.length ? list[0].received_at : ev()?.received_at;
+  };
+  const firstSeenInGroup = () => {
+    const list = groupEvents();
+    return list.length ? list[list.length - 1].received_at : ev()?.received_at;
+  };
 
   function copyPayload() {
     const event = ev();
@@ -1110,9 +1204,6 @@ function EventDetail(props) {
           }
         >
           <div class="occurrence-nav">
-            <span class="occurrence-count">
-              Occurrence {groupIndex() + 1} of {groupTotal()}
-            </span>
             <Show
               when={olderEvent()}
               fallback={
@@ -1182,11 +1273,58 @@ function EventDetail(props) {
         <div class="detail-head">
           <h1 class="detail-title">{ev().summary}</h1>
           <div class="detail-meta-line">
-            Event #{ev().id} · {fmtDate(ev().received_at)}
+            <span>Event #{ev().id}</span>
+            <Show when={ev().webhook_name}>
+              <span class="meta-sep" aria-hidden="true">·</span>
+              <span class="detail-webhook">
+                <span
+                  class="webhook-swatch"
+                  style={`--tag-color:${webhookColor(ev().webhook_name, ev().webhook_id)}`}
+                  aria-hidden="true"
+                />
+                {ev().webhook_name}
+              </span>
+            </Show>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span>{ev().content_type || "—"}</span>
+            <Show when={!groupLoading() && groupTotal() > 1 && groupIndex() >= 0}>
+              <span class="meta-sep" aria-hidden="true">·</span>
+              <span>Occurrence {groupIndex() + 1} of {groupTotal()}</span>
+            </Show>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span>{fmtDate(ev().received_at)}</span>
           </div>
         </div>
 
         <div class="detail-layout">
+          <aside class="detail-sidebar">
+            <div class="card sidebar-card">
+              <div class="side-block">
+                <h2 class="side-title">Details</h2>
+                <dl class="meta-list">
+                  <div class="meta-row">
+                    <dt>Source</dt>
+                    <dd class="mono">{ev().source_ip || "—"}</dd>
+                  </div>
+                  <div class="meta-row">
+                    <dt>Size</dt>
+                    <dd>{fmtBytes(ev().size_bytes)}</dd>
+                  </div>
+                  <Show when={!groupLoading() && groupTotal() > 1}>
+                    <div class="meta-row">
+                      <dt>First seen</dt>
+                      <dd>{fmtDate(firstSeenInGroup())}</dd>
+                    </div>
+                    <div class="meta-row">
+                      <dt>Last seen</dt>
+                      <dd>{fmtDate(lastSeenInGroup())}</dd>
+                    </div>
+                  </Show>
+                </dl>
+              </div>
+            </div>
+          </aside>
+
           <div class="detail-main">
             <Show
               when={
@@ -1264,10 +1402,11 @@ function EventDetail(props) {
               </div>
             </Show>
 
-            <Show when={fields().length > 0}>
+            <Show when={showSummary()}>
               <div class="card">
                 <div class="card-head">
-                  <h2>Fields</h2>
+                  <h2>Summary</h2>
+                  <span class="note">Best-effort extraction from payload</span>
                 </div>
                 <table class="payload-table fields-table">
                   <tbody>
@@ -1343,40 +1482,6 @@ function EventDetail(props) {
               </Show>
             </div>
           </div>
-
-          <aside class="detail-sidebar">
-            <div class="card sidebar-card">
-              <div class="side-block">
-                <h2 class="side-title">Details</h2>
-                <dl class="meta-list">
-                  <div class="meta-row">
-                    <dt>Event ID</dt>
-                    <dd>{ev().id}</dd>
-                  </div>
-                  <div class="meta-row">
-                    <dt>Webhook</dt>
-                    <dd>{ev().webhook_name || "—"}</dd>
-                  </div>
-                  <div class="meta-row">
-                    <dt>Received</dt>
-                    <dd>{fmtDate(ev().received_at)}</dd>
-                  </div>
-                  <div class="meta-row">
-                    <dt>Source</dt>
-                    <dd class="mono">{ev().source_ip || "—"}</dd>
-                  </div>
-                  <div class="meta-row">
-                    <dt>Type</dt>
-                    <dd>{ev().content_type || "—"}</dd>
-                  </div>
-                  <div class="meta-row">
-                    <dt>Size</dt>
-                    <dd>{fmtBytes(ev().size_bytes)}</dd>
-                  </div>
-                </dl>
-              </div>
-            </div>
-          </aside>
         </div>
       </Show>
     </section>
