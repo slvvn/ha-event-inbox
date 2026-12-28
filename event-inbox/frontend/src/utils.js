@@ -99,6 +99,41 @@ export function highlightJson(value) {
   );
 }
 
+function formatPayloadValue(value) {
+  if (typeof value === "string") return value;
+  if (value === null) return "null";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+export function flattenPayload(value) {
+  const rows = [];
+  const walk = (node, path) => {
+    if (Array.isArray(node)) {
+      if (node.length === 0) {
+        rows.push([path || "[]", "[]"]);
+        return;
+      }
+      node.forEach((item, index) => walk(item, `${path}[${index}]`));
+      return;
+    }
+    if (node && typeof node === "object") {
+      const entries = Object.entries(node);
+      if (entries.length === 0) {
+        rows.push([path || "{}", "{}"]);
+        return;
+      }
+      for (const [key, child] of entries) {
+        walk(child, path ? `${path}.${key}` : key);
+      }
+      return;
+    }
+    rows.push([path || "Value", formatPayloadValue(node)]);
+  };
+  walk(value, "");
+  return rows;
+}
+
 export function extractFields(body) {
   const out = [];
   if (!body || typeof body !== "object" || Array.isArray(body)) return out;

@@ -2,9 +2,9 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid
 import { api } from "./api";
 import {
   extractFields,
+  flattenPayload,
   fmtBytes,
   fmtDate,
-  highlightJson,
   kindOf,
   prettyText,
   relTime,
@@ -310,6 +310,16 @@ function CodeIcon() {
   );
 }
 
+function TableIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 10h18" />
+      <path d="M9 4v16" />
+    </svg>
+  );
+}
+
 function CopyIcon() {
   return (
     <svg
@@ -384,13 +394,19 @@ function DetailSkeleton() {
               <div class="skeleton skeleton-heading" />
               <div class="skeleton skeleton-btn" />
             </div>
-            <div class="card-body skeleton-code">
-              <For each={codeWidths}>
+            <div class="card-body skeleton-table">
+              <For each={codeWidths.slice(0, 8)}>
                 {(width) => (
-                  <div
-                    class="skeleton skeleton-line"
-                    style={`width:${width}%`}
-                  />
+                  <div class="skeleton-table-row">
+                    <div
+                      class="skeleton skeleton-line"
+                      style="width:58%"
+                    />
+                    <div
+                      class="skeleton skeleton-line"
+                      style={`width:${Math.min(92, width + 8)}%`}
+                    />
+                  </div>
                 )}
               </For>
             </div>
@@ -847,12 +863,15 @@ function EventDetail(props) {
   });
 
   const fields = () => (ev() ? extractFields(ev().body_json) : []);
-  const showPretty = () => !!ev() && ev().is_json && !raw();
+  const showTable = () => !!ev() && ev().is_json && !raw();
+  const payloadRows = () =>
+    ev() && ev().is_json ? flattenPayload(ev().body_json) : [];
 
   function copyPayload() {
     const event = ev();
     if (!event) return;
-    const text = showPretty() ? prettyText(event.body_json) : event.body_text;
+    const text =
+      event.is_json && !raw() ? prettyText(event.body_json) : event.body_text;
     if (navigator.clipboard?.writeText) {
       navigator.clipboard
         .writeText(text)
@@ -918,16 +937,37 @@ function EventDetail(props) {
                       type="button"
                       onClick={() => setRaw((value) => !value)}
                     >
-                      <CodeIcon /> {raw() ? "Pretty" : "Raw"}
+                      {raw() ? (
+                        <>
+                          <TableIcon /> Table
+                        </>
+                      ) : (
+                        <>
+                          <CodeIcon /> Raw payload
+                        </>
+                      )}
                     </button>
                   </Show>
                 </div>
               </div>
               <Show
-                when={showPretty()}
+                when={showTable()}
                 fallback={<pre class="code">{ev().body_text}</pre>}
               >
-                <pre class="code" innerHTML={highlightJson(ev().body_json)} />
+                <div class="payload-table-wrap">
+                  <table class="payload-table">
+                    <tbody>
+                      <For each={payloadRows()}>
+                        {([key, value]) => (
+                          <tr>
+                            <th scope="row">{key}</th>
+                            <td>{value}</td>
+                          </tr>
+                        )}
+                      </For>
+                    </tbody>
+                  </table>
+                </div>
               </Show>
             </div>
           </div>
