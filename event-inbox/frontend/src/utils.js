@@ -144,17 +144,24 @@ export function prettyText(value) {
 }
 
 export function highlightJson(value) {
-  const escaped = escapeHtml(prettyText(value));
-  return escaped.replace(
-    /("(?:\u005cu[\da-fA-F]{4}|\u005c[^u]|[^\u005c"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
-    (m) => {
-      let cls = "j-number";
-      if (/^"/.test(m)) cls = /:$/.test(m) ? "j-key" : "j-string";
-      else if (/true|false/.test(m)) cls = "j-bool";
-      else if (/null/.test(m)) cls = "j-null";
-      return '<span class="' + cls + '">' + m + "</span>";
-    }
-  );
+  const text = prettyText(value);
+  const tokenRe =
+    /("(?:\u005cu[\da-fA-F]{4}|\u005c[^u]|[^\u005c"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  let out = "";
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    out += escapeHtml(text.slice(lastIndex, match.index));
+    const token = match[0];
+    let cls = "j-number";
+    if (/^"/.test(token)) cls = /:\s*$/.test(token) ? "j-key" : "j-string";
+    else if (/true|false/.test(token)) cls = "j-bool";
+    else if (/null/.test(token)) cls = "j-null";
+    out += `<span class="${cls}">${escapeHtml(token)}</span>`;
+    lastIndex = tokenRe.lastIndex;
+  }
+  out += escapeHtml(text.slice(lastIndex));
+  return out;
 }
 
 function formatPayloadValue(value) {

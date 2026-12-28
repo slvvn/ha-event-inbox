@@ -92,15 +92,41 @@ function App() {
   const [refresh, setRefresh] = createSignal(0);
 
   const [toastMsg, setToastMsg] = createSignal("");
+  const [toastKind, setToastKind] = createSignal("info");
   let toastTimer;
+  let appMounted = false;
+  let savedListScroll = 0;
 
   onCleanup(() => clearTimeout(toastTimer));
 
-  function toast(message) {
+  function toast(message, kind = "info") {
+    setToastKind(kind);
     setToastMsg(message);
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => setToastMsg(""), 1900);
+    toastTimer = setTimeout(() => setToastMsg(""), kind === "error" ? 5000 : 1900);
   }
+
+  function focusView() {
+    if (!appMounted) return;
+    requestAnimationFrame(() => {
+      const heading = document.querySelector("main h1");
+      if (heading) {
+        heading.setAttribute("tabindex", "-1");
+        heading.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  createEffect(() => {
+    const currentView = view();
+    if (currentView === "settings") {
+      document.title = "Settings · Event Monitor";
+    } else if (currentView === "event" && selectedId() != null) {
+      document.title = `Event #${selectedId()} · Event Monitor`;
+    } else {
+      document.title = "Events · Event Monitor";
+    }
+  });
 
   function listPath() {
     const params = new URLSearchParams();
@@ -128,9 +154,11 @@ function App() {
       setSelectedId(null);
       setView("events");
     }
+    focusView();
   }
 
   function navigate(href, { replace = false } = {}) {
+    const wasView = view();
     const target = resolveUrl(href);
     const current = window.location.pathname + window.location.search;
     if (target !== current) {
@@ -138,7 +166,14 @@ function App() {
       else window.history.pushState({}, "", target);
     }
     applyLocation();
-    if (!replace) window.scrollTo({ top: 0 });
+    if (!replace) {
+      if (view() === "events" && wasView === "event" && savedListScroll > 0) {
+        const y = savedListScroll;
+        requestAnimationFrame(() => window.scrollTo({ top: y }));
+      } else if (view() !== "events" || wasView !== "events") {
+        window.scrollTo({ top: 0 });
+      }
+    }
   }
 
   function handleLinkClick(event, href) {
@@ -151,6 +186,9 @@ function App() {
       event.altKey
     ) {
       return;
+    }
+    if (view() === "events" && href.startsWith("events/")) {
+      savedListScroll = window.scrollY;
     }
     event.preventDefault();
     navigate(href);
@@ -173,7 +211,10 @@ function App() {
   });
 
   const onPopState = () => applyLocation();
-  onMount(() => window.addEventListener("popstate", onPopState));
+  onMount(() => {
+    appMounted = true;
+    window.addEventListener("popstate", onPopState);
+  });
   onCleanup(() => window.removeEventListener("popstate", onPopState));
 
   return (
@@ -185,6 +226,7 @@ function App() {
             class="tab"
             classList={{ active: view() !== "settings" }}
             href={listPath()}
+            aria-current={view() !== "settings" ? "page" : undefined}
             onClick={(event) => handleLinkClick(event, listPath())}
           >
             Events
@@ -193,6 +235,7 @@ function App() {
             class="tab"
             classList={{ active: view() === "settings" }}
             href="settings"
+            aria-current={view() === "settings" ? "page" : undefined}
             onClick={(event) => handleLinkClick(event, "settings")}
           >
             Settings
@@ -232,7 +275,11 @@ function App() {
         </Show>
       </main>
 
-      <div class="toast" classList={{ show: !!toastMsg() }} role="status">
+      <div
+        class="toast"
+        classList={{ show: !!toastMsg(), error: toastKind() === "error" }}
+        role="status"
+      >
         {toastMsg()}
       </div>
     </>
@@ -521,10 +568,12 @@ function EventsView(props) {
   let debounceTimer;
   let seq = 0;
   let firstRun = true;
+  let skipNextFetch = false;
+  let announceRefresh = false;
+  let lastRefresh = 0;
 
-  async function load() {
-    const mySeq = ++seq;
-    setLoading(true);
+  async function load(mySeq) {
+    if (mySeq !== seq) return;
     setError("");
     try {
       const res = await api.groups({
@@ -535,9 +584,21 @@ function EventsView(props) {
       });
       if (mySeq !== seq) return;
       setData(res);
-      if (res.page !== props.page()) props.setPage(res.page);
+      if (res.page !== props.page()) {
+        skipNextFetch = true;
+        props.setPage(res.page);
+      }
+      if (announceRefresh) {
+        props.toast("Refreshed");
+        announceRefresh = false;
+      }
     } catch (err) {
-      if (mySeq === seq) setError(err?.message || "Failed to load events");
+      if (mySeq === seq) {
+        const message = err?.message || "Failed to load events";
+        setError(message);
+        props.toast(message, "error");
+        announceRefresh = false;
+      }
     } finally {
       if (mySeq === seq) setLoading(false);
     }
@@ -549,10 +610,19 @@ function EventsView(props) {
     props.webhook();
     props.page();
     props.refresh();
+    if (skipNextFetch) {
+      skipNextFetch = false;
+      return;
+    }
+    const currentRefresh = props.refresh();
+    if (currentRefresh === lastRefresh) announceRefresh = false;
+    else lastRefresh = currentRefresh;
     clearTimeout(debounceTimer);
+    const mySeq = ++seq;
+    setLoading(true);
     const delay = firstRun ? 0 : 150;
     firstRun = false;
-    debounceTimer = setTimeout(load, delay);
+    debounceTimer = setTimeout(() => load(mySeq), delay);
   });
 
   onCleanup(() => {
@@ -564,6 +634,8 @@ function EventsView(props) {
   const total = () => data()?.total ?? 0;
   const totalPages = () => data()?.total_pages ?? 1;
   const currentPage = () => data()?.page ?? props.page();
+  const hasFilters = () =>
+    !!(props.query().trim() || props.webhook() || props.range() !== DEFAULT_RANGE);
 
   let searchInput;
 
@@ -575,6 +647,19 @@ function EventsView(props) {
   function removeWebhook() {
     props.setWebhook("");
     props.setPage(1);
+    requestAnimationFrame(() => searchInput?.focus());
+  }
+
+  function clearFilters() {
+    props.setQuery("");
+    props.setWebhook("");
+    props.setRange(DEFAULT_RANGE);
+    props.setPage(1);
+  }
+
+  function refreshEvents() {
+    announceRefresh = true;
+    props.setRefresh((n) => n + 1);
   }
 
   function applyWebhookToken(value, allowAtEnd) {
@@ -642,6 +727,7 @@ function EventsView(props) {
             stroke="currentColor"
             stroke-width="2"
             stroke-linecap="round"
+            aria-hidden="true"
           >
             <circle cx="11" cy="11" r="7" />
             <path d="m20 20-3.5-3.5" />
@@ -664,6 +750,7 @@ function EventsView(props) {
                   stroke="currentColor"
                   stroke-width="2.2"
                   stroke-linecap="round"
+                  aria-hidden="true"
                 >
                   <path d="M18 6 6 18" />
                   <path d="m6 6 12 12" />
@@ -674,6 +761,7 @@ function EventsView(props) {
           <input
             ref={searchInput}
             type="search"
+            aria-label="Search events"
             placeholder={
               props.webhook()
                 ? `Search in ${props.webhook()}…`
@@ -701,34 +789,32 @@ function EventsView(props) {
         <button
           class="btn"
           type="button"
-          onClick={() => {
-            props.setRefresh((n) => n + 1);
-            props.toast("Refreshed");
-          }}
+          disabled={loading() && !!data()}
+          onClick={refreshEvents}
         >
-          <RefreshIcon /> Refresh
+          <RefreshIcon /> {loading() && data() ? "Refreshing…" : "Refresh"}
         </button>
       </div>
 
-      <div class="panel">
+      <div class="panel" classList={{ busy: loading() && !!data() }} aria-busy={loading()}>
         <div class="list-head group-head">
           <span>Event</span>
-          <span>Occurrences</span>
-          <span style="text-align:right">Count</span>
+          <span>Trend</span>
+          <span style="text-align:right">Events</span>
           <span style="text-align:right">Last seen</span>
         </div>
 
         <Show
           when={!error()}
           fallback={
-            <div class="empty error">
+            <div class="empty error" role="alert">
               <strong>Couldn't load events</strong>
               {error()}
-              <div style="margin-top:10px">
+              <div class="empty-actions">
                 <button
                   class="btn sm"
                   type="button"
-                  onClick={() => props.setRefresh((n) => n + 1)}
+                  onClick={refreshEvents}
                 >
                   <RefreshIcon /> Retry
                 </button>
@@ -740,10 +826,31 @@ function EventsView(props) {
             <Show
               when={items().length > 0}
               fallback={
-                <div class="empty">
-                  <strong>No events yet</strong>
-                  POST to a webhook URL in Settings.
-                </div>
+                hasFilters() ? (
+                  <div class="empty">
+                    <strong>No matching events</strong>
+                    Try changing or clearing the current filters.
+                    <div class="empty-actions">
+                      <button class="btn sm" type="button" onClick={clearFilters}>
+                        Clear filters
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div class="empty">
+                    <strong>No events yet</strong>
+                    POST to a webhook URL in Settings.
+                    <div class="empty-actions">
+                      <a
+                        class="btn sm"
+                        href="settings"
+                        onClick={(event) => props.onLinkClick(event, "settings")}
+                      >
+                        Open Settings
+                      </a>
+                    </div>
+                  </div>
+                )
               }
             >
               <For each={items()}>
@@ -754,15 +861,18 @@ function EventsView(props) {
                   const histogram = group.histogram || [];
                   const maxCount = Math.max(1, ...histogram);
                   return (
-                    <a
-                      class="row group-row"
-                      href={href}
-                      onClick={(event) => props.onLinkClick(event, href)}
-                    >
+                    <div class="row group-row">
+                      <a
+                        class="row-link"
+                        href={href}
+                        aria-label={`Open ${group.summary}${group.webhook_name ? ` (${group.webhook_name})` : ""}, ${group.event_count} ${group.event_count === 1 ? "event" : "events"}`}
+                        onClick={(event) => props.onLinkClick(event, href)}
+                      />
                       <div class="row-main">
                         <span
                           class="kind-dot"
                           classList={{ text: kind === "text", other: kind === "other" }}
+                          aria-hidden="true"
                         >
                           {badge}
                         </span>
@@ -779,11 +889,7 @@ function EventsView(props) {
                                 style={`--tag-color:${webhookColor(group.webhook_name, group.webhook_id)}`}
                                 title={`Filter by ${group.webhook_name}`}
                                 aria-pressed={props.webhook() === group.webhook_name}
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                  filterWebhook(group.webhook_name);
-                                }}
+                                onClick={() => filterWebhook(group.webhook_name)}
                               >
                                 {group.webhook_name}
                               </button>
@@ -795,7 +901,7 @@ function EventsView(props) {
                       <div
                         class="group-mini-bars"
                         role="img"
-                        aria-label={`${group.event_count} occurrences over time`}
+                        aria-label={`${group.event_count} occurrences over the selected time range; peak ${maxCount} per bucket`}
                       >
                         <For each={histogram}>
                           {(count) => (
@@ -828,7 +934,7 @@ function EventsView(props) {
                       <div class="row-time" title={fmtDate(group.last_seen)}>
                         {relTime(group.last_seen)}
                       </div>
-                    </a>
+                    </div>
                   );
                 }}
               </For>
@@ -881,6 +987,27 @@ function EventDetail(props) {
   const [groupLoading, setGroupLoading] = createSignal(false);
   let seq = 0;
 
+  async function loadGroupEvents(data, mySeq) {
+    const all = [];
+    let total = 0;
+    for (let page = 1; page <= 1000; page++) {
+      const res = await api.events({
+        webhook: data.webhook_name || "",
+        summary: data.summary,
+        page,
+        pageSize: 100,
+      });
+      if (mySeq !== seq) return;
+      const items = res.items || [];
+      all.push(...items);
+      total = res.total ?? all.length;
+      if (!items.length || all.length >= total) break;
+    }
+    if (mySeq !== seq) return;
+    setGroupEvents(all.length ? all : [data]);
+    setGroupTotal(total || all.length);
+  }
+
   async function load(id) {
     const mySeq = ++seq;
     setLoading(true);
@@ -894,17 +1021,9 @@ function EventDetail(props) {
       const data = await api.event(id);
       if (mySeq !== seq) return;
       setEv(data);
+      document.title = `${data.summary} · Event Monitor`;
       try {
-        const res = await api.events({
-          webhook: data.webhook_name || "",
-          summary: data.summary,
-          page: 1,
-          pageSize: 100,
-        });
-        if (mySeq !== seq) return;
-        const items = res.items || [];
-        setGroupEvents(items.length ? items : [data]);
-        setGroupTotal(res.total ?? items.length);
+        await loadGroupEvents(data, mySeq);
       } catch {
         if (mySeq === seq) {
           setGroupEvents([data]);
@@ -917,6 +1036,7 @@ function EventDetail(props) {
       if (mySeq === seq) {
         setError(err?.message || "Failed to load event");
         setGroupLoading(false);
+        document.title = "Event · Event Monitor";
       }
     } finally {
       if (mySeq === seq) setLoading(false);
@@ -938,6 +1058,15 @@ function EventDetail(props) {
   const groupHistogram = createMemo(() =>
     buildEventHistogram(groupEvents(), "all")
   );
+  const currentBucketIndex = createMemo(() => {
+    const event = ev();
+    if (!event) return -1;
+    const time = Date.parse(event.received_at);
+    if (!Number.isFinite(time)) return -1;
+    return groupHistogram().buckets.findIndex(
+      (bucket) => time >= bucket.start && time <= bucket.end + 1
+    );
+  });
   const olderEvent = () => {
     const index = groupIndex();
     return index >= 0 ? groupEvents()[index + 1] || null : null;
@@ -960,9 +1089,9 @@ function EventDetail(props) {
       navigator.clipboard
         .writeText(text)
         .then(() => props.toast("Copied payload"))
-        .catch(() => props.toast("Copy failed — select and copy manually"));
+        .catch(() => props.toast("Copy failed — select and copy manually", "error"));
     } else {
-      props.toast("Copy failed — select and copy manually");
+      props.toast("Copy failed — select and copy manually", "error");
     }
   }
 
@@ -1033,9 +1162,18 @@ function EventDetail(props) {
             <DetailSkeleton />
           ) : (
             <div class="panel">
-              <div class="empty error">
+              <div class="empty error" role="alert">
                 <strong>Couldn't load event</strong>
                 {error()}
+                <div class="empty-actions">
+                  <button
+                    class="btn sm"
+                    type="button"
+                    onClick={() => load(props.id)}
+                  >
+                    <RefreshIcon /> Retry
+                  </button>
+                </div>
               </div>
             </div>
           )
@@ -1066,13 +1204,16 @@ function EventDetail(props) {
                   <div
                     class="group-bars"
                     role="img"
-                    aria-label="Occurrence frequency over time"
+                    aria-label={`${groupTotal()} occurrences from ${fmtShortDate(groupHistogram().start)} to ${fmtShortDate(groupHistogram().end)}; peak ${groupHistogram().max} per bucket`}
                   >
                     <For each={groupHistogram().buckets}>
-                      {(bucket) => (
+                      {(bucket, index) => (
                         <div
                           class="group-bar"
-                          classList={{ zero: bucket.count === 0 }}
+                          classList={{
+                            zero: bucket.count === 0,
+                            current: index() === currentBucketIndex(),
+                          }}
                           style={`height:${
                             bucket.count
                               ? Math.max(
@@ -1085,15 +1226,40 @@ function EventDetail(props) {
                           }%`}
                           title={`${bucket.count} ${
                             bucket.count === 1 ? "event" : "events"
-                          }`}
+                          }${index() === currentBucketIndex() ? " (current event)" : ""}`}
                         />
                       )}
                     </For>
                   </div>
-                  <div class="group-chart-axis">
+                  <div class="group-chart-axis" aria-hidden="true">
                     <span>{fmtShortDate(groupHistogram().start)}</span>
                     <span>{fmtShortDate(groupHistogram().end)}</span>
                   </div>
+                  <details class="chart-data">
+                    <summary>View chart data</summary>
+                    <table class="payload-table chart-table">
+                      <tbody>
+                        <For each={groupHistogram().buckets}>
+                          {(bucket, index) => (
+                            <tr
+                              classList={{
+                                "current-row": index() === currentBucketIndex(),
+                              }}
+                            >
+                              <th scope="row">
+                                {fmtShortDate(bucket.start)} –{" "}
+                                {fmtShortDate(bucket.end)}
+                                {index() === currentBucketIndex()
+                                  ? " · current"
+                                  : ""}
+                              </th>
+                              <td>{bucket.count}</td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </details>
                 </div>
               </div>
             </Show>
@@ -1228,9 +1394,12 @@ function SettingsView(props) {
   const [newWebhookName, setNewWebhookName] = createSignal("");
   const [rotatingMcp, setRotatingMcp] = createSignal(false);
 
+  let reloadSeq = 0;
+
   async function reload() {
+    const mySeq = ++reloadSeq;
     const data = await api.settings();
-    setSettings(data);
+    if (mySeq === reloadSeq) setSettings(data);
     return data;
   }
 
@@ -1294,16 +1463,17 @@ function SettingsView(props) {
       await reload();
       props.toast("MCP token rotated");
     } catch (err) {
-      props.toast(err?.message || "Token rotation failed");
+      props.toast(err?.message || "Token rotation failed", "error");
     } finally {
       setRotatingMcp(false);
     }
   }
 
   async function createWebhook() {
+    if (creatingWebhook()) return;
     const name = newWebhookName().trim();
     if (!name) {
-      props.toast("Enter a webhook name");
+      props.toast("Enter a webhook name", "error");
       return;
     }
     setCreatingWebhook(true);
@@ -1313,7 +1483,7 @@ function SettingsView(props) {
       await reload();
       props.toast(`Webhook "${res.webhook.name}" created`);
     } catch (err) {
-      props.toast(err?.message || "Couldn't create webhook");
+      props.toast(err?.message || "Couldn't create webhook", "error");
     } finally {
       setCreatingWebhook(false);
     }
@@ -1333,7 +1503,7 @@ function SettingsView(props) {
       await reload();
       props.toast(`Rotated ${webhook.name} URL`);
     } catch (err) {
-      props.toast(err?.message || "Token rotation failed");
+      props.toast(err?.message || "Token rotation failed", "error");
     } finally {
       setBusyWebhookId(null);
     }
@@ -1347,7 +1517,7 @@ function SettingsView(props) {
       await reload();
       props.toast(`Webhook "${webhook.name}" deleted`);
     } catch (err) {
-      props.toast(err?.message || "Couldn't delete webhook");
+      props.toast(err?.message || "Couldn't delete webhook", "error");
     } finally {
       setBusyWebhookId(null);
     }
@@ -1367,7 +1537,7 @@ function SettingsView(props) {
       setSettings(fresh);
       props.toast(`Retention saved (${res.retention_days} days)`);
     } catch (err) {
-      props.toast(err?.message || "Couldn't save retention");
+      props.toast(err?.message || "Couldn't save retention", "error");
     } finally {
       setSaving(false);
     }
@@ -1385,10 +1555,10 @@ function SettingsView(props) {
         when={!error()}
         fallback={
           <div class="panel">
-            <div class="empty error">
+            <div class="empty error" role="alert">
               <strong>Couldn't load settings</strong>
               {error()}
-              <div style="margin-top:10px">
+              <div class="empty-actions">
                 <button class="btn sm" type="button" onClick={load}>
                   <RefreshIcon /> Retry
                 </button>
@@ -1464,6 +1634,7 @@ function SettingsView(props) {
                             <input
                               class="control"
                               readonly
+                              aria-label={`${webhook.name} webhook URL`}
                               value={webhookUrl(webhook.token)}
                             />
                             <button
@@ -1480,6 +1651,11 @@ function SettingsView(props) {
                       )}
                     </For>
                   </div>
+                  <Show when={settings().webhooks.length <= 1}>
+                    <p class="hint">
+                      At least one webhook is required; the last one can’t be deleted.
+                    </p>
+                  </Show>
                   <div class="webhook-create">
                     <label class="field-label" for="newWebhookName">
                       New webhook
@@ -1490,6 +1666,7 @@ function SettingsView(props) {
                         id="newWebhookName"
                         type="text"
                         maxlength="80"
+                        disabled={creatingWebhook()}
                         placeholder="Name (e.g. UniFi alarms)"
                         value={newWebhookName()}
                         onInput={(event) =>
@@ -1579,7 +1756,7 @@ function SettingsView(props) {
                       </button>
                     </div>
                     <button
-                      class="btn danger"
+                      class="btn"
                       type="button"
                       disabled={rotatingMcp()}
                       onClick={rotateMcp}
