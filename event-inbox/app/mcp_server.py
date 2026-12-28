@@ -32,6 +32,7 @@ mcp = FastMCP(
 async def list_events(
     q: str = "",
     range_days: int | None = None,
+    range_hours: int | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> dict[str, Any]:
@@ -39,13 +40,20 @@ async def list_events(
 
     q searches summary, payload text, source IP, content type and webhook name.
     range_days limits results to the last N days (optional).
+    range_hours limits results to the last N hours (optional, takes precedence over range_days).
     page is 1-based; page_size is clamped to 1-100.
     """
-    days = int(range_days) if range_days and int(range_days) > 0 else None
+    hours = int(range_hours) if range_hours and int(range_hours) > 0 else None
+    days = (
+        int(range_days)
+        if not hours and range_days and int(range_days) > 0
+        else None
+    )
     return await asyncio.to_thread(
         lambda: db.list_events(
             q=q or "",
             days=days,
+            hours=hours,
             page=max(1, int(page or 1)),
             page_size=max(1, min(100, int(page_size or 50))),
         )

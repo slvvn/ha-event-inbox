@@ -380,6 +380,7 @@ def _escape_like(value: str) -> str:
 def list_events(
     q: str = "",
     days: int | None = None,
+    hours: int | None = None,
     page: int = 1,
     page_size: int = PAGE_SIZE,
 ) -> dict[str, Any]:
@@ -388,9 +389,14 @@ def list_events(
     where: list[str] = []
     params: list[Any] = []
 
-    if days and days > 0:
+    delta = None
+    if hours and hours > 0:
+        delta = timedelta(hours=int(hours))
+    elif days and days > 0:
+        delta = timedelta(days=int(days))
+    if delta is not None:
         cutoff = (
-            datetime.now(timezone.utc) - timedelta(days=int(days))
+            datetime.now(timezone.utc) - delta
         ).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         where.append("e.received_at >= ?")
         params.append(cutoff)

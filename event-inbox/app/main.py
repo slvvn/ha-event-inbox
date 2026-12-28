@@ -78,11 +78,20 @@ class SettingsIn(BaseModel):
 @ui_app.get("/api/events")
 def api_events(
     q: str = "",
-    range_days: int | None = Query(default=None, alias="range"),
+    range: str | None = None,
     page: int = 1,
 ) -> dict[str, Any]:
-    days = range_days if range_days and range_days > 0 else None
-    return db.list_events(q=q, days=days, page=max(1, page))
+    days: int | None = None
+    hours: int | None = None
+    if range:
+        value = range.strip().lower()
+        if value in ("1h", "hour", "1hour"):
+            hours = 1
+        elif value == "all":
+            pass
+        elif value.isdigit():
+            days = int(value)
+    return db.list_events(q=q, days=days, hours=hours, page=max(1, page))
 
 
 @ui_app.get("/api/events/{event_id}")

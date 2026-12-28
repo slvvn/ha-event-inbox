@@ -11,7 +11,8 @@ import {
   webhookColor,
 } from "./utils";
 
-const RANGES = ["all", "1", "7", "30"];
+const RANGES = ["all", "1h", "1", "7", "30"];
+const DEFAULT_RANGE = "7";
 const BASE_PATH = (() => {
   try {
     const path = new URL(document.baseURI).pathname;
@@ -40,12 +41,12 @@ function parseRoute() {
   if (eventMatch) return { name: "event", id: Number(eventMatch[1]) };
   if (/^\/settings\/?$/.test(path)) return { name: "settings" };
 
-  const rangeParam = params.get("range") || "all";
+  const rangeParam = params.get("range") || DEFAULT_RANGE;
   const pageParam = Number.parseInt(params.get("page") || "1", 10);
   return {
     name: "events",
     query: params.get("q") || "",
-    range: RANGES.includes(rangeParam) ? rangeParam : "all",
+    range: RANGES.includes(rangeParam) ? rangeParam : DEFAULT_RANGE,
     page: Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1,
   };
 }
@@ -60,7 +61,7 @@ function App() {
   const [selectedId, setSelectedId] = createSignal(null);
 
   const [query, setQuery] = createSignal("");
-  const [range, setRange] = createSignal("all");
+  const [range, setRange] = createSignal(DEFAULT_RANGE);
   const [page, setPage] = createSignal(1);
   const [refresh, setRefresh] = createSignal(0);
 
@@ -79,7 +80,7 @@ function App() {
     const params = new URLSearchParams();
     const q = query().trim();
     if (q) params.set("q", q);
-    if (range() !== "all") params.set("range", range());
+    if (range() !== DEFAULT_RANGE) params.set("range", range());
     if (page() > 1) params.set("page", String(page()));
     const qs = params.toString();
     return "./" + (qs ? "?" + qs : "");
@@ -129,7 +130,7 @@ function App() {
 
   function onTestEvent() {
     setQuery("");
-    setRange("all");
+    setRange(DEFAULT_RANGE);
     setPage(1);
     setRefresh((n) => n + 1);
     navigate("./");
@@ -491,6 +492,7 @@ function EventsView(props) {
           onChange={onRangeChange}
         >
           <option value="all">All time</option>
+          <option value="1h">Last hour</option>
           <option value="1">Last 24 hours</option>
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
