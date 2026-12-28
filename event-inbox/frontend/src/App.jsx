@@ -928,9 +928,11 @@ function EventDetail(props) {
               <div class="card-head">
                 <h2>Payload</h2>
                 <div class="copy-row">
-                  <button class="btn sm" type="button" onClick={copyPayload}>
-                    <CopyIcon /> Copy body
-                  </button>
+                  <Show when={!showTable()}>
+                    <button class="btn sm" type="button" onClick={copyPayload}>
+                      <CopyIcon /> Copy body
+                    </button>
+                  </Show>
                   <Show when={ev().is_json}>
                     <button
                       class="btn sm"
