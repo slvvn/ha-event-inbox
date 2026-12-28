@@ -221,7 +221,6 @@ function App() {
         <Show when={view() === "event" && selectedId() != null}>
           <EventDetail
             id={selectedId()}
-            backHref={listPath()}
             onBack={(event) => handleLinkClick(event, listPath())}
             onLinkClick={handleLinkClick}
             toast={toast}
@@ -939,21 +938,9 @@ function EventDetail(props) {
   return (
     <section>
       <div class="detail-nav">
-        <a class="back" href={props.backHref} onClick={props.onBack}>
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="m15 18-6-6 6-6" />
-          </svg>
-          Events
-        </a>
+        <button class="btn sm" type="button" onClick={props.onBack}>
+          <ChevronLeftIcon /> Events
+        </button>
         <Show
           when={
             ev() &&
