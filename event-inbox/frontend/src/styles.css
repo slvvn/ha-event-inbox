@@ -720,6 +720,7 @@ input.control:focus {
   width: 132px;
   height: 48px;
   align-self: center;
+  margin-left: auto;
   border-radius: 4px;
   overflow: hidden;
 }
@@ -846,7 +847,6 @@ input.control:focus {
 }
 .detail-head-chart {
   flex: none;
-  width: 336px;
   display: flex;
   align-items: stretch;
   justify-content: flex-end;
