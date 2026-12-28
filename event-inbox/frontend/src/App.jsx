@@ -1476,7 +1476,6 @@ function EventDetail(props) {
               <div class="card">
                 <div class="card-head">
                   <h2>Summary</h2>
-                  <span class="note">Best-effort extraction from payload</span>
                 </div>
                 <table class="payload-table fields-table">
                   <tbody>
