@@ -1416,9 +1416,7 @@ function EventDetail(props) {
                     const max = () => visibleHistogram().max || 1;
                     const intensity = () =>
                       bucket.count
-                        ? Math.round(
-                            28 + 72 * Math.sqrt(bucket.count / max())
-                          )
+                        ? Math.round(20 + 80 * (bucket.count / max()))
                         : 0;
                     return (
                       <span
@@ -1427,14 +1425,7 @@ function EventDetail(props) {
                           zero: bucket.count === 0,
                           current: index() === visibleHistogram().currentIndex,
                         }}
-                        style={`height:${
-                          bucket.count
-                            ? Math.max(
-                                8,
-                                Math.round((bucket.count / max()) * 100)
-                              )
-                            : 2
-                        }%;--intensity:${intensity()}%`}
+                        style={`--intensity:${intensity()}%`}
                         title={`${bucket.count} ${
                           bucket.count === 1 ? "event" : "events"
                         }${
