@@ -1405,45 +1405,41 @@ function EventDetail(props) {
                 groupEvents().length > 0
               }
             >
-              <div class="card">
-                <div class="card-head">
+              <div class="card occurrences-card">
+                <div class="card-head occurrences-head">
                   <h2>Occurrences</h2>
-                  <span class="group-chart-meta">{groupTotal()} total</span>
-                </div>
-                <div class="card-body">
-                  <div
-                    class="group-bars"
-                    role="img"
-                    aria-label={`${groupTotal()} occurrences from ${fmtShortDate(groupHistogram().start)} to ${fmtShortDate(groupHistogram().end)}; peak ${groupHistogram().max} per bucket`}
-                  >
-                    <For each={groupHistogram().buckets}>
-                      {(bucket, index) => (
-                        <div
-                          class="group-bar"
-                          classList={{
-                            zero: bucket.count === 0,
-                            current: index() === currentBucketIndex(),
-                          }}
-                          style={`height:${
-                            bucket.count
-                              ? Math.max(
-                                  10,
-                                  Math.round(
-                                    (bucket.count / groupHistogram().max) * 100
+                  <div class="occurrences-chart">
+                    <span class="group-chart-meta">{groupTotal()} total</span>
+                    <div
+                      class="occ-spark"
+                      role="img"
+                      aria-label={`${groupTotal()} occurrences from ${fmtShortDate(groupHistogram().start)} to ${fmtShortDate(groupHistogram().end)}; peak ${groupHistogram().max} per bucket`}
+                    >
+                      <For each={groupHistogram().buckets}>
+                        {(bucket, index) => (
+                          <span
+                            class="mini-bar"
+                            classList={{
+                              zero: bucket.count === 0,
+                              current: index() === currentBucketIndex(),
+                            }}
+                            style={`height:${
+                              bucket.count
+                                ? Math.max(
+                                    8,
+                                    Math.round(
+                                      (bucket.count / groupHistogram().max) * 100
+                                    )
                                   )
-                                )
-                              : 2
-                          }%`}
-                          title={`${bucket.count} ${
-                            bucket.count === 1 ? "event" : "events"
-                          }${index() === currentBucketIndex() ? " (current event)" : ""}`}
-                        />
-                      )}
-                    </For>
-                  </div>
-                  <div class="group-chart-axis" aria-hidden="true">
-                    <span>{fmtShortDate(groupHistogram().start)}</span>
-                    <span>{fmtShortDate(groupHistogram().end)}</span>
+                                : 2
+                            }%`}
+                            title={`${bucket.count} ${
+                              bucket.count === 1 ? "event" : "events"
+                            }${index() === currentBucketIndex() ? " (current event)" : ""}`}
+                          />
+                        )}
+                      </For>
+                    </div>
                   </div>
                 </div>
               </div>

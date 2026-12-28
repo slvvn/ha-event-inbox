@@ -716,40 +716,32 @@ input.control:focus {
 .group-chart-meta {
   font-size: 12px;
   color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.group-bars {
+.occurrences-card .card-head {
+  border-bottom: 0;
+}
+.occurrences-head {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+.occurrences-chart {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.occ-spark {
   display: flex;
   align-items: flex-end;
-  gap: 3px;
-  height: 46px;
+  gap: 2px;
+  width: 132px;
+  height: 26px;
 }
-.group-bar {
-  flex: 1;
-  min-width: 2px;
-  min-height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent-ink);
-  opacity: 0.85;
-}
-.group-bar:hover {
-  opacity: 1;
-}
-.group-bar.zero {
-  background: var(--border-strong);
-  opacity: 1;
-}
-.group-bar.current {
+.occ-spark .mini-bar.current {
   outline: 2px solid var(--text);
   outline-offset: 1px;
-}
-.group-chart-axis {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 5px;
-  color: var(--faint);
-  font-size: 11.5px;
-  white-space: nowrap;
 }
 .skeleton-count {
   width: 28px;
@@ -1441,6 +1433,10 @@ pre.code {
   }
   .group-mini-bars {
     height: 18px;
+  }
+  .occ-spark {
+    width: 104px;
+    height: 22px;
   }
   .trend-summary {
     min-height: 24px;
