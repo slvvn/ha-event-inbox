@@ -683,6 +683,17 @@ def delete_events_older_than(days: float) -> int:
         return int(cur.rowcount or 0)
 
 
+def delete_events_between(start_epoch: float, end_epoch: float) -> int:
+    start = _epoch_to_iso(start_epoch)
+    end = _epoch_to_iso(end_epoch)
+    with _db() as conn:
+        cur = conn.execute(
+            "DELETE FROM events WHERE received_at >= ? AND received_at <= ?",
+            (start, end),
+        )
+        return int(cur.rowcount or 0)
+
+
 def cleanup_expired() -> int:
     days = get_retention_days()
     cutoff = (

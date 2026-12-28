@@ -143,6 +143,22 @@ def api_prune_events(older_than_days: float) -> dict[str, Any]:
     }
 
 
+@ui_app.post("/api/events/prune-range/{start_epoch}/{end_epoch}")
+def api_prune_range(start_epoch: float, end_epoch: float) -> dict[str, Any]:
+    if end_epoch <= start_epoch:
+        raise HTTPException(
+            status_code=400,
+            detail="end_epoch must be greater than start_epoch",
+        )
+    deleted = db.delete_events_between(start_epoch, end_epoch)
+    return {
+        "ok": True,
+        "deleted": deleted,
+        "start": db._epoch_to_iso(start_epoch),
+        "end": db._epoch_to_iso(end_epoch),
+    }
+
+
 @ui_app.get("/api/events/{event_id}")
 def api_event(event_id: int) -> dict[str, Any]:
     event = db.get_event(event_id)
