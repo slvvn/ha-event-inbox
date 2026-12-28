@@ -1483,8 +1483,8 @@ function EventDetail(props) {
                     <For each={fields()}>
                       {([key, value]) => (
                         <tr>
-                          <th scope="row">{key}</th>
-                          <td>{String(value)}</td>
+                          <th scope="row" title={key}>{key}</th>
+                          <td title={String(value)}>{String(value)}</td>
                         </tr>
                       )}
                     </For>
@@ -1541,8 +1541,8 @@ function EventDetail(props) {
                       <For each={payloadRows()}>
                         {([key, value]) => (
                           <tr>
-                            <th scope="row">{key}</th>
-                            <td>{value}</td>
+                            <th scope="row" title={key}>{key}</th>
+                            <td title={String(value)}>{value}</td>
                           </tr>
                         )}
                       </For>

@@ -718,7 +718,7 @@ input.control:focus {
   align-items: stretch;
   gap: 2px;
   width: 132px;
-  height: 64px;
+  height: 48px;
   align-self: center;
   border-radius: 4px;
   overflow: hidden;
@@ -995,6 +995,7 @@ pre.code {
 .payload-table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
   font-size: 12.5px;
 }
 .payload-table tr {
@@ -1012,18 +1013,21 @@ pre.code {
   font-size: 12px;
   font-weight: 500;
   color: var(--muted);
-  word-break: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .payload-table td {
   padding: 9px 16px 9px 0;
   vertical-align: top;
   color: var(--text);
-  word-break: break-word;
-  white-space: pre-wrap;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
 .fields-table th {
-  width: 30%;
+  width: 34%;
   font-family: var(--sans);
   font-size: 12px;
   font-weight: 600;
@@ -1459,7 +1463,7 @@ pre.code {
   }
   .occ-spark {
     width: 152px;
-    height: 56px;
+    height: 44px;
     align-self: auto;
   }
   .trend-summary {
