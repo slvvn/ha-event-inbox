@@ -694,6 +694,36 @@ pre.code {
   border-radius: 5px;
   padding: 1px 5px;
 }
+.about-body {
+  padding: 4px 16px;
+}
+.about-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.about-table tr {
+  border-bottom: 1px solid var(--border);
+}
+.about-table tr:last-child {
+  border-bottom: 0;
+}
+.about-table th {
+  width: 42%;
+  padding: 9px 8px 9px 0;
+  text-align: left;
+  vertical-align: baseline;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.about-table td {
+  padding: 9px 0;
+  text-align: right;
+  vertical-align: baseline;
+  color: var(--text);
+  word-break: break-word;
+}
 
 /* Toast */
 .toast {

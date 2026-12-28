@@ -1186,11 +1186,37 @@ function SettingsView(props) {
                 <div class="card-head">
                   <h2>About</h2>
                 </div>
-                <div class="card-body note">
-                  <div style="margin-bottom:6px">Event Monitor {settings().version}</div>
-                  <div>
-                    HA ingress panel · SQLite at <span class="kbd">/data/events.db</span>
-                  </div>
+                <div class="card-body about-body">
+                  <table class="about-table">
+                    <tbody>
+                      <tr>
+                        <th scope="row">App</th>
+                        <td>Event Monitor</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Version</th>
+                        <td>{settings().version}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">UI</th>
+                        <td>HA ingress panel</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Storage</th>
+                        <td>
+                          <span class="kbd">/data/events.db</span>
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Webhook port</th>
+                        <td class="mono">{settings().webhook_port}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">MCP port</th>
+                        <td class="mono">{settings().mcp_port}</td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
