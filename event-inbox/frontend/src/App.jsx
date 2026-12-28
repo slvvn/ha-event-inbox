@@ -226,6 +226,25 @@ function App() {
   );
 }
 
+function CopyIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
 function ListSkeleton() {
   const widths = [58, 74, 66, 52, 70, 45];
   return (
@@ -1009,13 +1028,6 @@ function SettingsView(props) {
                               <button
                                 class="btn sm"
                                 type="button"
-                                onClick={(event) => copyWebhook(webhook, event)}
-                              >
-                                Copy
-                              </button>
-                              <button
-                                class="btn sm"
-                                type="button"
                                 disabled={busyWebhookId() === webhook.id}
                                 onClick={() => rotateWebhook(webhook)}
                               >
@@ -1039,11 +1051,22 @@ function SettingsView(props) {
                               </button>
                             </div>
                           </div>
-                          <input
-                            class="control"
-                            readonly
-                            value={webhookUrl(webhook.token)}
-                          />
+                          <div class="copy-input">
+                            <input
+                              class="control"
+                              readonly
+                              value={webhookUrl(webhook.token)}
+                            />
+                            <button
+                              class="copy-icon-btn"
+                              type="button"
+                              title="Copy webhook URL"
+                              aria-label={`Copy ${webhook.name} URL`}
+                              onClick={(event) => copyWebhook(webhook, event)}
+                            >
+                              <CopyIcon />
+                            </button>
+                          </div>
                         </div>
                       )}
                     </For>
@@ -1129,15 +1152,23 @@ function SettingsView(props) {
                     Streamable HTTP endpoint
                   </label>
                   <div class="url-box">
-                    <input
-                      class="control"
-                      id="mcpUrl"
-                      readonly
-                      value={mcpUrl()}
-                    />
-                    <button class="btn" type="button" onClick={copyMcp}>
-                      Copy
-                    </button>
+                    <div class="copy-input">
+                      <input
+                        class="control"
+                        id="mcpUrl"
+                        readonly
+                        value={mcpUrl()}
+                      />
+                      <button
+                        class="copy-icon-btn"
+                        type="button"
+                        title="Copy MCP URL"
+                        aria-label="Copy MCP URL"
+                        onClick={copyMcp}
+                      >
+                        <CopyIcon />
+                      </button>
+                    </div>
                     <button
                       class="btn danger"
                       type="button"
