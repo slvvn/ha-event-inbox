@@ -718,7 +718,20 @@ input.control:focus {
   align-items: flex-end;
   gap: 2px;
   width: 132px;
-  height: 26px;
+  min-height: 80px;
+  align-self: stretch;
+}
+.occ-spark .mini-bar {
+  opacity: 1;
+  background: color-mix(
+    in srgb,
+    var(--accent-ink) var(--intensity, 100%),
+    var(--border)
+  );
+}
+.occ-spark .mini-bar.zero {
+  background: var(--border);
+  opacity: 0.55;
 }
 .occ-spark .mini-bar.current {
   outline: 2px solid var(--text);
@@ -818,7 +831,7 @@ input.control:focus {
 }
 .detail-head {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 24px;
@@ -832,7 +845,7 @@ input.control:focus {
   flex: none;
   width: 336px;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: center;
   margin-left: auto;
 }
@@ -1388,6 +1401,7 @@ pre.code {
   }
   .detail-head-chart {
     width: 100%;
+    align-items: center;
     justify-content: center;
     margin-left: 0;
   }
@@ -1441,8 +1455,10 @@ pre.code {
     height: 18px;
   }
   .occ-spark {
-    width: 104px;
-    height: 22px;
+    width: 152px;
+    height: 64px;
+    min-height: 0;
+    align-self: auto;
   }
   .trend-summary {
     min-height: 24px;

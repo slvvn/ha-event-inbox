@@ -1382,28 +1382,35 @@ function EventDetail(props) {
                 aria-label={`${groupTotal()} occurrences from ${fmtShortDate(groupHistogram().start)} to ${fmtShortDate(groupHistogram().end)}; peak ${groupHistogram().max} per bucket`}
               >
                 <For each={groupHistogram().buckets}>
-                  {(bucket, index) => (
-                    <span
-                      class="mini-bar"
-                      classList={{
-                        zero: bucket.count === 0,
-                        current: index() === currentBucketIndex(),
-                      }}
-                      style={`height:${
-                        bucket.count
-                          ? Math.max(
-                              8,
-                              Math.round(
-                                (bucket.count / groupHistogram().max) * 100
+                  {(bucket, index) => {
+                    const max = () => groupHistogram().max || 1;
+                    const intensity = () =>
+                      bucket.count
+                        ? Math.round(
+                            28 + 72 * Math.sqrt(bucket.count / max())
+                          )
+                        : 0;
+                    return (
+                      <span
+                        class="mini-bar"
+                        classList={{
+                          zero: bucket.count === 0,
+                          current: index() === currentBucketIndex(),
+                        }}
+                        style={`height:${
+                          bucket.count
+                            ? Math.max(
+                                8,
+                                Math.round((bucket.count / max()) * 100)
                               )
-                            )
-                          : 2
-                      }%`}
-                      title={`${bucket.count} ${
-                        bucket.count === 1 ? "event" : "events"
-                      }${index() === currentBucketIndex() ? " (current event)" : ""}`}
-                    />
-                  )}
+                            : 2
+                        }%;--intensity:${intensity()}%`}
+                        title={`${bucket.count} ${
+                          bucket.count === 1 ? "event" : "events"
+                        }${index() === currentBucketIndex() ? " (current event)" : ""}`}
+                      />
+                    );
+                  }}
                 </For>
               </div>
             </div>
