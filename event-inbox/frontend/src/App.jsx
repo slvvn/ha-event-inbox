@@ -223,6 +223,7 @@ function App() {
             id={selectedId()}
             backHref={listPath()}
             onBack={(event) => handleLinkClick(event, listPath())}
+            onLinkClick={handleLinkClick}
             toast={toast}
           />
         </Show>
@@ -515,18 +516,9 @@ function EventsView(props) {
   const [data, setData] = createSignal(null);
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal("");
-  const [expandedKey, setExpandedKey] = createSignal("");
-  const [expandedEvents, setExpandedEvents] = createSignal([]);
-  const [expandedLoading, setExpandedLoading] = createSignal(false);
-  const [expandedError, setExpandedError] = createSignal("");
   let debounceTimer;
   let seq = 0;
-  let expandSeq = 0;
   let firstRun = true;
-
-  function groupKey(group) {
-    return `${group.webhook_id ?? "none"}|${group.summary}`;
-  }
 
   async function load() {
     const mySeq = ++seq;
@@ -555,11 +547,6 @@ function EventsView(props) {
     props.webhook();
     props.page();
     props.refresh();
-    expandSeq++;
-    setExpandedKey("");
-    setExpandedEvents([]);
-    setExpandedLoading(false);
-    setExpandedError("");
     clearTimeout(debounceTimer);
     const delay = firstRun ? 0 : 150;
     firstRun = false;
@@ -569,16 +556,12 @@ function EventsView(props) {
   onCleanup(() => {
     clearTimeout(debounceTimer);
     seq++;
-    expandSeq++;
   });
 
   const items = () => data()?.items || [];
   const total = () => data()?.total ?? 0;
   const totalPages = () => data()?.total_pages ?? 1;
   const currentPage = () => data()?.page ?? props.page();
-  const histogram = createMemo(() =>
-    buildEventHistogram(expandedEvents(), props.range())
-  );
 
   let searchInput;
 
@@ -637,49 +620,6 @@ function EventsView(props) {
   function onRangeChange(event) {
     props.setRange(event.currentTarget.value);
     props.setPage(1);
-  }
-
-  async function toggleGroup(group) {
-    const key = groupKey(group);
-    if (expandedKey() === key) {
-      expandSeq++;
-      setExpandedKey("");
-      setExpandedEvents([]);
-      setExpandedLoading(false);
-      setExpandedError("");
-      return;
-    }
-    setExpandedKey(key);
-    setExpandedEvents([]);
-    setExpandedError("");
-    setExpandedLoading(true);
-    const mySeq = ++expandSeq;
-    try {
-      const res = await api.events({
-        q: props.query().trim(),
-        range: props.range(),
-        webhook: group.webhook_name || "",
-        summary: group.summary,
-        page: 1,
-        pageSize: 100,
-      });
-      if (mySeq !== expandSeq) return;
-      setExpandedEvents(res.items || []);
-    } catch (err) {
-      if (mySeq === expandSeq) {
-        setExpandedError(err?.message || "Failed to load events");
-      }
-    } finally {
-      if (mySeq === expandSeq) setExpandedLoading(false);
-    }
-  }
-
-  function onGroupKeyDown(event, group) {
-    if (event.target !== event.currentTarget) return;
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      toggleGroup(group);
-    }
   }
 
   return (
@@ -805,140 +745,60 @@ function EventsView(props) {
             >
               <For each={items()}>
                 {(group) => {
-                  const key = groupKey(group);
                   const kind = kindOf(group.content_type);
                   const badge = kind === "json" ? "{ }" : kind === "text" ? "TXT" : "…";
-                  const isOpen = () => expandedKey() === key;
+                  const href = `events/${group.latest_event_id}`;
                   return (
-                    <>
-                      <div
-                        class="row group-row"
-                        classList={{ open: isOpen() }}
-                        role="button"
-                        tabindex="0"
-                        aria-expanded={isOpen()}
-                        onClick={() => toggleGroup(group)}
-                        onKeyDown={(event) => onGroupKeyDown(event, group)}
-                      >
-                        <div class="row-main">
-                          <span
-                            class="kind-dot"
-                            classList={{ text: kind === "text", other: kind === "other" }}
-                          >
-                            {badge}
-                          </span>
-                          <div class="row-title">
-                            <div class="row-summary-line">
-                              <span class="row-summary">{group.summary}</span>
-                              <Show when={group.webhook_name}>
-                                <button
-                                  type="button"
-                                  class="webhook-tag"
-                                  classList={{
-                                    active: props.webhook() === group.webhook_name,
-                                  }}
-                                  style={`--tag-color:${webhookColor(group.webhook_name, group.webhook_id)}`}
-                                  title={`Filter by ${group.webhook_name}`}
-                                  aria-pressed={props.webhook() === group.webhook_name}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    filterWebhook(group.webhook_name);
-                                  }}
-                                >
-                                  {group.webhook_name}
-                                </button>
-                              </Show>
-                            </div>
-                            <div class="row-sub">{group.subtitle || ""}</div>
+                    <a
+                      class="row group-row"
+                      href={href}
+                      onClick={(event) => props.onLinkClick(event, href)}
+                    >
+                      <div class="row-main">
+                        <span
+                          class="kind-dot"
+                          classList={{ text: kind === "text", other: kind === "other" }}
+                        >
+                          {badge}
+                        </span>
+                        <div class="row-title">
+                          <div class="row-summary-line">
+                            <span class="row-summary">{group.summary}</span>
+                            <Show when={group.webhook_name}>
+                              <button
+                                type="button"
+                                class="webhook-tag"
+                                classList={{
+                                  active: props.webhook() === group.webhook_name,
+                                }}
+                                style={`--tag-color:${webhookColor(group.webhook_name, group.webhook_id)}`}
+                                title={`Filter by ${group.webhook_name}`}
+                                aria-pressed={props.webhook() === group.webhook_name}
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  filterWebhook(group.webhook_name);
+                                }}
+                              >
+                                {group.webhook_name}
+                              </button>
+                            </Show>
                           </div>
-                        </div>
-                        <div class="group-count-cell">
-                          <span
-                            class="group-count-badge"
-                            title={`${group.event_count} ${group.event_count === 1 ? "event" : "events"}`}
-                          >
-                            {group.event_count}
-                          </span>
-                        </div>
-                        <div class="row-time" title={fmtDate(group.last_seen)}>
-                          {relTime(group.last_seen)}
+                          <div class="row-sub">{group.subtitle || ""}</div>
                         </div>
                       </div>
-                      <Show when={isOpen()}>
-                        <div class="group-events">
-                          <Show when={expandedLoading()}>
-                            <div class="group-event-loading">Loading events…</div>
-                          </Show>
-                          <Show when={!expandedLoading() && expandedError()}>
-                            <div class="group-event-loading error">
-                              {expandedError()}
-                            </div>
-                          </Show>
-                          <Show when={!expandedLoading() && !expandedError()}>
-                            <Show when={expandedEvents().length > 0}>
-                              <div class="group-chart">
-                                <div class="group-chart-head">
-                                  <span class="group-chart-title">Occurrences</span>
-                                  <span class="group-chart-meta">
-                                    {group.event_count} total
-                                  </span>
-                                </div>
-                                <div
-                                  class="group-bars"
-                                  role="img"
-                                  aria-label="Occurrence frequency over time"
-                                >
-                                  <For each={histogram().buckets}>
-                                    {(bucket) => (
-                                      <div
-                                        class="group-bar"
-                                        classList={{ zero: bucket.count === 0 }}
-                                        style={`height:${
-                                          bucket.count
-                                            ? Math.max(
-                                                10,
-                                                Math.round(
-                                                  (bucket.count / histogram().max) * 100
-                                                )
-                                              )
-                                            : 2
-                                        }%`}
-                                        title={`${bucket.count} ${
-                                          bucket.count === 1 ? "event" : "events"
-                                        }`}
-                                      />
-                                    )}
-                                  </For>
-                                </div>
-                                <div class="group-chart-axis">
-                                  <span>{fmtShortDate(histogram().start)}</span>
-                                  <span>{fmtShortDate(histogram().end)}</span>
-                                </div>
-                              </div>
-                            </Show>
-                            <For each={expandedEvents()}>
-                              {(ev) => (
-                                <a
-                                  class="group-event"
-                                  href={`events/${ev.id}`}
-                                  onClick={(event) =>
-                                    props.onLinkClick(event, `events/${ev.id}`)
-                                  }
-                                >
-                                  <span class="group-event-time">
-                                    {fmtDate(ev.received_at)}
-                                  </span>
-                                  <span class="group-event-source mono">
-                                    {ev.source_ip || "—"}
-                                  </span>
-                                  <span class="group-event-open">Open</span>
-                                </a>
-                              )}
-                            </For>
-                          </Show>
-                        </div>
-                      </Show>
-                    </>
+                      <div class="group-count-cell">
+                        <span
+                          class="group-count-badge"
+                          title={`${group.event_count} ${group.event_count === 1 ? "event" : "events"}`}
+                        >
+                          {group.event_count}
+                        </span>
+                      </div>
+                      <div class="row-time" title={fmtDate(group.last_seen)}>
+                        {relTime(group.last_seen)}
+                      </div>
+                    </a>
                   );
                 }}
               </For>
@@ -986,6 +846,9 @@ function EventDetail(props) {
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal("");
   const [raw, setRaw] = createSignal(false);
+  const [groupEvents, setGroupEvents] = createSignal([]);
+  const [groupTotal, setGroupTotal] = createSignal(0);
+  const [groupLoading, setGroupLoading] = createSignal(false);
   let seq = 0;
 
   async function load(id) {
@@ -994,11 +857,37 @@ function EventDetail(props) {
     setError("");
     setEv(null);
     setRaw(false);
+    setGroupEvents([]);
+    setGroupTotal(0);
+    setGroupLoading(true);
     try {
       const data = await api.event(id);
-      if (mySeq === seq) setEv(data);
+      if (mySeq !== seq) return;
+      setEv(data);
+      try {
+        const res = await api.events({
+          webhook: data.webhook_name || "",
+          summary: data.summary,
+          page: 1,
+          pageSize: 100,
+        });
+        if (mySeq !== seq) return;
+        const items = res.items || [];
+        setGroupEvents(items.length ? items : [data]);
+        setGroupTotal(res.total ?? items.length);
+      } catch {
+        if (mySeq === seq) {
+          setGroupEvents([data]);
+          setGroupTotal(1);
+        }
+      } finally {
+        if (mySeq === seq) setGroupLoading(false);
+      }
     } catch (err) {
-      if (mySeq === seq) setError(err?.message || "Failed to load event");
+      if (mySeq === seq) {
+        setError(err?.message || "Failed to load event");
+        setGroupLoading(false);
+      }
     } finally {
       if (mySeq === seq) setLoading(false);
     }
@@ -1012,6 +901,21 @@ function EventDetail(props) {
   onCleanup(() => {
     seq++;
   });
+
+  const groupIndex = createMemo(() =>
+    groupEvents().findIndex((item) => item.id === props.id)
+  );
+  const groupHistogram = createMemo(() =>
+    buildEventHistogram(groupEvents(), "all")
+  );
+  const olderEvent = () => {
+    const index = groupIndex();
+    return index >= 0 ? groupEvents()[index + 1] || null : null;
+  };
+  const newerEvent = () => {
+    const index = groupIndex();
+    return index > 0 ? groupEvents()[index - 1] || null : null;
+  };
 
   const fields = () => (ev() ? extractFields(ev().body_json) : []);
   const showTable = () => !!ev() && ev().is_json && !raw();
@@ -1034,21 +938,75 @@ function EventDetail(props) {
 
   return (
     <section>
-      <a class="back" href={props.backHref} onClick={props.onBack}>
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
+      <div class="detail-nav">
+        <a class="back" href={props.backHref} onClick={props.onBack}>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="m15 18-6-6 6-6" />
+          </svg>
+          Events
+        </a>
+        <Show
+          when={
+            ev() &&
+            !groupLoading() &&
+            groupEvents().length > 1 &&
+            groupIndex() >= 0
+          }
         >
-          <path d="m15 18-6-6 6-6" />
-        </svg>
-        Events
-      </a>
+          <div class="occurrence-nav">
+            <span class="occurrence-count">
+              Occurrence {groupIndex() + 1} of {groupTotal()}
+            </span>
+            <Show
+              when={olderEvent()}
+              fallback={
+                <span class="btn sm disabled">
+                  <ChevronLeftIcon /> Previous
+                </span>
+              }
+            >
+              <a
+                class="btn sm"
+                href={`events/${olderEvent().id}`}
+                title="Older occurrence"
+                onClick={(event) =>
+                  props.onLinkClick(event, `events/${olderEvent().id}`)
+                }
+              >
+                <ChevronLeftIcon /> Previous
+              </a>
+            </Show>
+            <Show
+              when={newerEvent()}
+              fallback={
+                <span class="btn sm disabled">
+                  Next <ChevronRightIcon />
+                </span>
+              }
+            >
+              <a
+                class="btn sm"
+                href={`events/${newerEvent().id}`}
+                title="Newer occurrence"
+                onClick={(event) =>
+                  props.onLinkClick(event, `events/${newerEvent().id}`)
+                }
+              >
+                Next <ChevronRightIcon />
+              </a>
+            </Show>
+          </div>
+        </Show>
+      </div>
 
       <Show
         when={ev()}
@@ -1074,6 +1032,54 @@ function EventDetail(props) {
 
         <div class="detail-layout">
           <div class="detail-main">
+            <Show
+              when={
+                !groupLoading() &&
+                groupTotal() > 1 &&
+                groupEvents().length > 0
+              }
+            >
+              <div class="card">
+                <div class="card-head">
+                  <h2>Occurrences</h2>
+                  <span class="group-chart-meta">{groupTotal()} total</span>
+                </div>
+                <div class="card-body">
+                  <div
+                    class="group-bars"
+                    role="img"
+                    aria-label="Occurrence frequency over time"
+                  >
+                    <For each={groupHistogram().buckets}>
+                      {(bucket) => (
+                        <div
+                          class="group-bar"
+                          classList={{ zero: bucket.count === 0 }}
+                          style={`height:${
+                            bucket.count
+                              ? Math.max(
+                                  10,
+                                  Math.round(
+                                    (bucket.count / groupHistogram().max) * 100
+                                  )
+                                )
+                              : 2
+                          }%`}
+                          title={`${bucket.count} ${
+                            bucket.count === 1 ? "event" : "events"
+                          }`}
+                        />
+                      )}
+                    </For>
+                  </div>
+                  <div class="group-chart-axis">
+                    <span>{fmtShortDate(groupHistogram().start)}</span>
+                    <span>{fmtShortDate(groupHistogram().end)}</span>
+                  </div>
+                </div>
+              </div>
+            </Show>
+
             <Show when={fields().length > 0}>
               <div class="card">
                 <div class="card-head">

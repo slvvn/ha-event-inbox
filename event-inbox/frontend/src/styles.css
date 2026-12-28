@@ -255,12 +255,18 @@ input.control:focus {
   font-weight: 600;
   font-size: 13px;
   color: var(--text);
+  text-decoration: none;
 }
 .btn:hover:not(:disabled) {
   border-color: var(--border-strong);
+  text-decoration: none;
 }
-.btn:disabled {
+.btn:disabled,
+.btn.disabled {
   opacity: 0.45;
+}
+.btn.disabled {
+  pointer-events: none;
 }
 .btn.primary {
   background: var(--accent);
@@ -622,6 +628,28 @@ input.control:focus {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
+}
+.detail-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.detail-nav .back {
+  margin-bottom: 0;
+}
+.occurrence-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.occurrence-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .detail-head {
   margin-bottom: 22px;
