@@ -1445,31 +1445,6 @@ function EventDetail(props) {
                     <span>{fmtShortDate(groupHistogram().start)}</span>
                     <span>{fmtShortDate(groupHistogram().end)}</span>
                   </div>
-                  <details class="chart-data">
-                    <summary>View chart data</summary>
-                    <table class="payload-table chart-table">
-                      <tbody>
-                        <For each={groupHistogram().buckets}>
-                          {(bucket, index) => (
-                            <tr
-                              classList={{
-                                "current-row": index() === currentBucketIndex(),
-                              }}
-                            >
-                              <th scope="row">
-                                {fmtShortDate(bucket.start)} –{" "}
-                                {fmtShortDate(bucket.end)}
-                                {index() === currentBucketIndex()
-                                  ? " · current"
-                                  : ""}
-                              </th>
-                              <td>{bucket.count}</td>
-                            </tr>
-                          )}
-                        </For>
-                      </tbody>
-                    </table>
-                  </details>
                 </div>
               </div>
             </Show>

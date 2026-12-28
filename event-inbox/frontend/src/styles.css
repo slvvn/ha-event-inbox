@@ -751,41 +751,6 @@ input.control:focus {
   font-size: 11.5px;
   white-space: nowrap;
 }
-.chart-data {
-  margin-top: 12px;
-}
-.chart-data summary {
-  cursor: pointer;
-  color: var(--accent-ink);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 2px 0;
-}
-.chart-data summary:focus-visible {
-  outline: 2px solid var(--accent-ink);
-  outline-offset: 2px;
-}
-.chart-table {
-  margin-top: 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.chart-table th {
-  width: 60%;
-  font-family: var(--sans);
-  font-size: 12px;
-  padding-left: 12px;
-}
-.chart-table td {
-  padding-right: 12px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.chart-table .current-row td,
-.chart-table .current-row th {
-  color: var(--text);
-  font-weight: 700;
-}
 .skeleton-count {
   width: 28px;
   height: 22px;
