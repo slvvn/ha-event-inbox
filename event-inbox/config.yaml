@@ -1,5 +1,5 @@
 name: Event Monitor
-version: "1.0.26"
+version: "1.0.27"
 slug: event_inbox
 description: Generic webhook event monitor with searchable history
 url: https://github.com/slvvn/ha-event-inbox

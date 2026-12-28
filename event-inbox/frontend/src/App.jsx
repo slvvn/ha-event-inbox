@@ -877,9 +877,6 @@ function EventsView(props) {
                                   <span class="group-event-source mono">
                                     {ev.source_ip || "—"}
                                   </span>
-                                  <span class="group-event-size">
-                                    {fmtBytes(ev.size_bytes)}
-                                  </span>
                                   <span class="group-event-open">Open</span>
                                 </a>
                               )}

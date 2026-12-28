@@ -481,7 +481,7 @@ input.control:focus {
 }
 .group-event {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 118px 64px 52px;
+  grid-template-columns: minmax(0, 1fr) 118px 52px;
   gap: 12px;
   align-items: center;
   padding: 8px 16px 8px 51px;
@@ -497,10 +497,6 @@ input.control:focus {
 }
 .group-event-time {
   color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-.group-event-size {
-  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .group-event-open {
@@ -1109,8 +1105,7 @@ pre.code {
     grid-template-columns: minmax(0, 1fr) auto;
     padding-left: 16px;
   }
-  .group-event-source,
-  .group-event-size {
+  .group-event-source {
     display: none;
   }
   .settings-grid {
