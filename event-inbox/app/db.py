@@ -674,6 +674,15 @@ def get_event(event_id: int) -> dict[str, Any] | None:
     return item
 
 
+def delete_events_older_than(days: float) -> int:
+    cutoff = _epoch_to_iso(
+        (datetime.now(timezone.utc) - timedelta(days=days)).timestamp()
+    )
+    with _db() as conn:
+        cur = conn.execute("DELETE FROM events WHERE received_at < ?", (cutoff,))
+        return int(cur.rowcount or 0)
+
+
 def cleanup_expired() -> int:
     days = get_retention_days()
     cutoff = (

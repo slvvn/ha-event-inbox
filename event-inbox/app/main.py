@@ -128,6 +128,21 @@ def api_groups(
     )
 
 
+@ui_app.post("/api/events/prune/{older_than_days}")
+def api_prune_events(older_than_days: float) -> dict[str, Any]:
+    if older_than_days < 0 or older_than_days > 36500:
+        raise HTTPException(
+            status_code=400,
+            detail="older_than_days must be between 0 and 36500",
+        )
+    deleted = db.delete_events_older_than(older_than_days)
+    return {
+        "ok": True,
+        "deleted": deleted,
+        "older_than_days": older_than_days,
+    }
+
+
 @ui_app.get("/api/events/{event_id}")
 def api_event(event_id: int) -> dict[str, Any]:
     event = db.get_event(event_id)
