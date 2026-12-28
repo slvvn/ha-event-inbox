@@ -117,6 +117,30 @@ def _migrate_webhooks(conn: sqlite3.Connection) -> None:
     _set_setting(conn, "webhooks_migrated", "1")
 
 
+def _migrate_summaries(conn: sqlite3.Connection) -> None:
+    """Recompute stored summaries once after the title extraction rule changes."""
+    if _get_setting(conn, "summary_rule_name_only") == "1":
+        return
+    rows = conn.execute("SELECT id, body_text, body_json FROM events").fetchall()
+    for row in rows:
+        body_text = row["body_text"] or ""
+        body_json = row["body_json"]
+        if body_json is not None:
+            try:
+                parsed = json.loads(body_json)
+                is_json = True
+            except Exception:
+                is_json, parsed = extract.parse_json_text(body_text)
+        else:
+            is_json, parsed = extract.parse_json_text(body_text)
+        summary, subtitle = extract.build_summary(parsed, body_text, is_json)
+        conn.execute(
+            "UPDATE events SET summary = ?, subtitle = ? WHERE id = ?",
+            (summary, subtitle, row["id"]),
+        )
+    _set_setting(conn, "summary_rule_name_only", "1")
+
+
 def init_db() -> None:
     ensure_data_dir()
     conn = _connect()
@@ -162,6 +186,7 @@ def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_events_webhook_id ON events(webhook_id)"
         )
         _migrate_webhooks(conn)
+        _migrate_summaries(conn)
         conn.commit()
     finally:
         conn.close()
