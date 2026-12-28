@@ -119,7 +119,7 @@ def _migrate_webhooks(conn: sqlite3.Connection) -> None:
 
 def _migrate_summaries(conn: sqlite3.Connection) -> None:
     """Recompute stored summaries once after the title extraction rule changes."""
-    if _get_setting(conn, "summary_rule_name_only") == "1":
+    if _get_setting(conn, "summary_rule_name_policy") == "1":
         return
     rows = conn.execute("SELECT id, body_text, body_json FROM events").fetchall()
     for row in rows:
@@ -138,7 +138,7 @@ def _migrate_summaries(conn: sqlite3.Connection) -> None:
             "UPDATE events SET summary = ?, subtitle = ? WHERE id = ?",
             (summary, subtitle, row["id"]),
         )
-    _set_setting(conn, "summary_rule_name_only", "1")
+    _set_setting(conn, "summary_rule_name_policy", "1")
 
 
 def init_db() -> None:

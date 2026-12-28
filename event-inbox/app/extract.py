@@ -1,7 +1,7 @@
 """Best-effort, sender-agnostic summary extraction for arbitrary webhook events.
 
 Nothing here rejects a payload: unknown shapes fall back to text/JSON snippets.
-UniFi Alarm Manager payloads get a clean "Name" title when present.
+UniFi Alarm Manager payloads get a clean "Name — Policy" title when present.
 """
 
 from __future__ import annotations
@@ -99,7 +99,9 @@ def build_summary(parsed: Any, raw_text: str, is_json: bool) -> tuple[str, str]:
         policy = _first(maps, ["UNIFIpolicyName", "policy_name", "policy"])
         destination = _first(maps, ["UNIFIdstDeviceName", "UNIFIdstDeviceIp", "destination_name"])
 
-        if name:
+        if name and policy:
+            summary = f"{name} — {policy}"
+        elif name:
             summary = name
         elif device:
             summary = device
