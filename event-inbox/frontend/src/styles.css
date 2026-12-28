@@ -719,19 +719,6 @@ input.control:focus {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.occurrences-card .card-head {
-  border-bottom: 0;
-}
-.occurrences-head {
-  flex-wrap: wrap;
-  row-gap: 10px;
-}
-.occurrences-chart {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-left: auto;
-}
 .occ-spark {
   display: flex;
   align-items: flex-end;
@@ -836,7 +823,24 @@ input.control:focus {
   font-variant-numeric: tabular-nums;
 }
 .detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
   margin-bottom: 20px;
+}
+.detail-head-main {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.detail-head-chart {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  padding-top: 4px;
 }
 .detail-title {
   margin: 0 0 7px;

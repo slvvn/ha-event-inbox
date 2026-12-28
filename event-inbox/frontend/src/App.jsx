@@ -1322,50 +1322,93 @@ function EventDetail(props) {
         }
       >
         <div class="detail-head">
-          <h1 class="detail-title">{ev().summary}</h1>
-          <div class="detail-meta">
-            <Show
-              when={
-                ev().webhook_name ||
-                (!groupLoading() && groupTotal() > 1 && groupIndex() >= 0)
-              }
-            >
-              <div class="detail-meta-primary">
-                <Show when={ev().webhook_name}>
-                  <span class="detail-webhook">
-                    <span
-                      class="webhook-swatch"
-                      style={`--tag-color:${webhookColor(ev().webhook_name, ev().webhook_id)}`}
-                      aria-hidden="true"
-                    />
-                    {ev().webhook_name}
-                  </span>
-                </Show>
-                <Show
-                  when={
-                    ev().webhook_name &&
-                    !groupLoading() &&
-                    groupTotal() > 1 &&
-                    groupIndex() >= 0
-                  }
-                >
-                  <span class="meta-sep" aria-hidden="true">·</span>
-                </Show>
-                <Show when={!groupLoading() && groupTotal() > 1 && groupIndex() >= 0}>
-                  <span class="detail-occurrence">
-                    Occurrence {groupIndex() + 1} of {groupTotal()}
-                  </span>
-                </Show>
+          <div class="detail-head-main">
+            <h1 class="detail-title">{ev().summary}</h1>
+            <div class="detail-meta">
+              <Show
+                when={
+                  ev().webhook_name ||
+                  (!groupLoading() && groupTotal() > 1 && groupIndex() >= 0)
+                }
+              >
+                <div class="detail-meta-primary">
+                  <Show when={ev().webhook_name}>
+                    <span class="detail-webhook">
+                      <span
+                        class="webhook-swatch"
+                        style={`--tag-color:${webhookColor(ev().webhook_name, ev().webhook_id)}`}
+                        aria-hidden="true"
+                      />
+                      {ev().webhook_name}
+                    </span>
+                  </Show>
+                  <Show
+                    when={
+                      ev().webhook_name &&
+                      !groupLoading() &&
+                      groupTotal() > 1 &&
+                      groupIndex() >= 0
+                    }
+                  >
+                    <span class="meta-sep" aria-hidden="true">·</span>
+                  </Show>
+                  <Show when={!groupLoading() && groupTotal() > 1 && groupIndex() >= 0}>
+                    <span class="detail-occurrence">
+                      Occurrence {groupIndex() + 1} of {groupTotal()}
+                    </span>
+                  </Show>
+                </div>
+              </Show>
+              <div class="detail-meta-line">
+                <span>Event #{ev().id}</span>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <span>{ev().content_type || "—"}</span>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <span>{fmtDate(ev().received_at)}</span>
               </div>
-            </Show>
-            <div class="detail-meta-line">
-              <span>Event #{ev().id}</span>
-              <span class="meta-sep" aria-hidden="true">·</span>
-              <span>{ev().content_type || "—"}</span>
-              <span class="meta-sep" aria-hidden="true">·</span>
-              <span>{fmtDate(ev().received_at)}</span>
             </div>
           </div>
+          <Show
+            when={
+              !groupLoading() &&
+              groupTotal() > 1 &&
+              groupEvents().length > 0
+            }
+          >
+            <div class="detail-head-chart">
+              <span class="group-chart-meta">{groupTotal()} total</span>
+              <div
+                class="occ-spark"
+                role="img"
+                aria-label={`${groupTotal()} occurrences from ${fmtShortDate(groupHistogram().start)} to ${fmtShortDate(groupHistogram().end)}; peak ${groupHistogram().max} per bucket`}
+              >
+                <For each={groupHistogram().buckets}>
+                  {(bucket, index) => (
+                    <span
+                      class="mini-bar"
+                      classList={{
+                        zero: bucket.count === 0,
+                        current: index() === currentBucketIndex(),
+                      }}
+                      style={`height:${
+                        bucket.count
+                          ? Math.max(
+                              8,
+                              Math.round(
+                                (bucket.count / groupHistogram().max) * 100
+                              )
+                            )
+                          : 2
+                      }%`}
+                      title={`${bucket.count} ${
+                        bucket.count === 1 ? "event" : "events"
+                      }${index() === currentBucketIndex() ? " (current event)" : ""}`}
+                    />
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
         </div>
 
         <div class="detail-layout">
@@ -1398,53 +1441,6 @@ function EventDetail(props) {
           </aside>
 
           <div class="detail-main">
-            <Show
-              when={
-                !groupLoading() &&
-                groupTotal() > 1 &&
-                groupEvents().length > 0
-              }
-            >
-              <div class="card occurrences-card">
-                <div class="card-head occurrences-head">
-                  <h2>Occurrences</h2>
-                  <div class="occurrences-chart">
-                    <span class="group-chart-meta">{groupTotal()} total</span>
-                    <div
-                      class="occ-spark"
-                      role="img"
-                      aria-label={`${groupTotal()} occurrences from ${fmtShortDate(groupHistogram().start)} to ${fmtShortDate(groupHistogram().end)}; peak ${groupHistogram().max} per bucket`}
-                    >
-                      <For each={groupHistogram().buckets}>
-                        {(bucket, index) => (
-                          <span
-                            class="mini-bar"
-                            classList={{
-                              zero: bucket.count === 0,
-                              current: index() === currentBucketIndex(),
-                            }}
-                            style={`height:${
-                              bucket.count
-                                ? Math.max(
-                                    8,
-                                    Math.round(
-                                      (bucket.count / groupHistogram().max) * 100
-                                    )
-                                  )
-                                : 2
-                            }%`}
-                            title={`${bucket.count} ${
-                              bucket.count === 1 ? "event" : "events"
-                            }${index() === currentBucketIndex() ? " (current event)" : ""}`}
-                          />
-                        )}
-                      </For>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Show>
-
             <Show when={showSummary()}>
               <div class="card">
                 <div class="card-head">
