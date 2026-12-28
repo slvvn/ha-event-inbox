@@ -128,14 +128,6 @@ function App() {
     navigate(href);
   }
 
-  function onTestEvent() {
-    setQuery("");
-    setRange(DEFAULT_RANGE);
-    setPage(1);
-    setRefresh((n) => n + 1);
-    navigate("./");
-  }
-
   applyLocation();
 
   // Keep the list URL in sync with search/range/page without adding history entries.
@@ -223,7 +215,7 @@ function App() {
         </Show>
 
         <Show when={view() === "settings"}>
-          <SettingsView toast={toast} onTestEvent={onTestEvent} />
+          <SettingsView toast={toast} />
         </Show>
       </main>
 
@@ -374,8 +366,6 @@ function SettingsSkeleton() {
                 )}
               </For>
             </div>
-            <div class="divider" />
-            <div class="skeleton skeleton-btn" />
           </div>
         </div>
         <div class="card">
@@ -542,7 +532,7 @@ function EventsView(props) {
               fallback={
                 <div class="empty">
                   <strong>No events yet</strong>
-                  POST to the webhook URL in Settings, or send a test event.
+                  POST to a webhook URL in Settings.
                 </div>
               }
             >
@@ -805,7 +795,6 @@ function SettingsView(props) {
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
-  const [testing, setTesting] = createSignal(false);
   const [creatingWebhook, setCreatingWebhook] = createSignal(false);
   const [busyWebhookId, setBusyWebhookId] = createSignal(null);
   const [newWebhookName, setNewWebhookName] = createSignal("");
@@ -953,19 +942,6 @@ function SettingsView(props) {
       props.toast(err?.message || "Couldn't save retention");
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function sendTest() {
-    setTesting(true);
-    try {
-      await api.testEvent();
-      props.toast("Test event created");
-      props.onTestEvent();
-    } catch (err) {
-      props.toast(err?.message || "Test event failed");
-    } finally {
-      setTesting(false);
     }
   }
 
@@ -1203,15 +1179,6 @@ function SettingsView(props) {
                       <div class="lbl">Newest event</div>
                     </div>
                   </div>
-                  <div class="divider"></div>
-                  <button
-                    class="btn"
-                    type="button"
-                    disabled={testing()}
-                    onClick={sendTest}
-                  >
-                    Send test event
-                  </button>
                 </div>
               </div>
 

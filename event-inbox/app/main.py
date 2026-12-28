@@ -5,14 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import html as html_lib
-import json
 import logging
 import os
 import signal
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -165,23 +164,6 @@ def api_delete_webhook(webhook_id: int) -> dict[str, Any]:
 @ui_app.post("/api/mcp/rotate-token")
 def api_rotate_mcp_token() -> dict[str, Any]:
     return {"ok": True, "token": db.rotate_mcp_token()}
-
-
-@ui_app.post("/api/test-event")
-def api_test_event() -> dict[str, Any]:
-    payload = {
-        "test": True,
-        "hello": "world",
-        "sent_at": db.now_utc(),
-    }
-    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    event_id = db.insert_event(
-        "127.0.0.1",
-        "application/json; charset=utf-8",
-        body,
-        webhook_id=db.default_webhook_id(),
-    )
-    return {"ok": True, "event_id": event_id}
 
 
 @ui_app.get("/{full_path:path}", response_class=HTMLResponse)

@@ -18,8 +18,8 @@ the history in a fast, Sentry-like UI.
 1. Home Assistant → **Settings → Apps → App store → ⋮ → Repositories**
 2. Add `https://github.com/slvvn/ha-event-inbox`
 3. Install **Event Monitor** and start it
-4. Open **Event Monitor** in the sidebar, go to **Settings**, copy the webhook
-   URL and send a test event
+4. Open **Event Monitor** in the sidebar, go to **Settings**, and copy a
+   webhook URL
 
 ## Use with UniFi Alarm Manager
 
@@ -60,6 +60,5 @@ Tools: `list_events`, `get_event`, `list_webhooks`, `create_webhook`,
 - `GET/POST /api/settings`, `POST /api/mcp/rotate-token`
 - `GET/POST /api/webhooks`, `POST /api/webhooks/{id}/rotate`,
   `DELETE /api/webhooks/{id}`
-- `POST /api/test-event`
 - `POST /hook/<token>` — generic intake on port 8099
 - `GET /healthz`
