@@ -905,16 +905,12 @@ input.control:focus {
 .detail-sidebar {
   grid-area: side;
   min-width: 0;
-  position: sticky;
-  top: 76px;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-height: calc(100vh - 92px);
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 .sidebar-card {
+  flex: 0 0 auto;
   margin-bottom: 0;
 }
 .dist-list {
@@ -1507,11 +1503,6 @@ pre.code {
     grid-template-areas:
       "side"
       "main";
-  }
-  .detail-sidebar {
-    position: static;
-    max-height: none;
-    overflow: visible;
   }
   .detail-head {
     align-items: flex-start;
