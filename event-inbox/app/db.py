@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
@@ -527,8 +528,69 @@ def list_groups(
             params + [page_size, (page - 1) * page_size],
         ).fetchall()
 
+        now_epoch = time.time()
+        bucket_count = 24
+        if hours and hours > 0:
+            start_epoch = now_epoch - hours * 3600
+        elif days and days > 0:
+            start_epoch = now_epoch - days * 86400
+        else:
+            min_row = conn.execute(
+                f"SELECT MIN(e.received_at) AS min_at {from_sql} {where_sql}",
+                params,
+            ).fetchone()
+            start_epoch = None
+            if min_row is not None and min_row["min_at"]:
+                try:
+                    start_epoch = (
+                        datetime.fromisoformat(
+                            str(min_row["min_at"]).replace("Z", "+00:00")
+                        ).timestamp()
+                    )
+                except ValueError:
+                    start_epoch = None
+            if start_epoch is None:
+                start_epoch = now_epoch - 3600
+            start_epoch = min(start_epoch, now_epoch - 3600)
+        end_epoch = now_epoch
+        step = max(1.0, (end_epoch - start_epoch) / bucket_count)
+        hist_rows = conn.execute(
+            f"""
+            SELECT x.webhook_id AS webhook_id, x.summary AS summary,
+                   x.bucket AS bucket, COUNT(*) AS c
+            FROM (
+                SELECT COALESCE(e.webhook_id, -1) AS webhook_id,
+                       e.summary AS summary,
+                       CASE
+                         WHEN ((CAST(strftime('%s', e.received_at) AS INTEGER) - ?) / ?) < 0 THEN 0
+                         WHEN ((CAST(strftime('%s', e.received_at) AS INTEGER) - ?) / ?) > 23 THEN 23
+                         ELSE CAST((CAST(strftime('%s', e.received_at) AS INTEGER) - ?) / ? AS INTEGER)
+                       END AS bucket
+                {from_sql}
+                {where_sql}
+            ) x
+            GROUP BY x.webhook_id, x.summary, x.bucket
+            """,
+            [start_epoch, step, start_epoch, step, start_epoch, step] + params,
+        ).fetchall()
+        histograms: dict[tuple[int, str], list[int]] = {}
+        for row in hist_rows:
+            key = (int(row["webhook_id"]), str(row["summary"]))
+            buckets = histograms.setdefault(key, [0] * bucket_count)
+            bucket = int(row["bucket"])
+            if 0 <= bucket < bucket_count:
+                buckets[bucket] += int(row["c"])
+
+        items = []
+        for row in rows:
+            item = dict(row)
+            wid = item.get("webhook_id")
+            key = (int(wid) if wid is not None else -1, str(item["summary"]))
+            item["histogram"] = histograms.get(key, [0] * bucket_count)
+            items.append(item)
+
     return {
-        "items": [dict(row) for row in rows],
+        "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,

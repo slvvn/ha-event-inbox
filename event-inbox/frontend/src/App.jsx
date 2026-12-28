@@ -350,6 +350,9 @@ function ListSkeleton() {
                 />
               </div>
             </div>
+            <div class="group-chart-cell">
+              <div class="skeleton skeleton-chart" />
+            </div>
             <div class="group-count-cell">
               <div class="skeleton skeleton-count" />
             </div>
@@ -710,6 +713,7 @@ function EventsView(props) {
       <div class="panel">
         <div class="list-head group-head">
           <span>Event</span>
+          <span>Occurrences</span>
           <span style="text-align:right">Count</span>
           <span style="text-align:right">Last seen</span>
         </div>
@@ -747,6 +751,8 @@ function EventsView(props) {
                   const kind = kindOf(group.content_type);
                   const badge = kind === "json" ? "{ }" : kind === "text" ? "TXT" : "…";
                   const href = `events/${group.latest_event_id}`;
+                  const histogram = group.histogram || [];
+                  const maxCount = Math.max(1, ...histogram);
                   return (
                     <a
                       class="row group-row"
@@ -785,6 +791,31 @@ function EventsView(props) {
                           </div>
                           <div class="row-sub">{group.subtitle || ""}</div>
                         </div>
+                      </div>
+                      <div
+                        class="group-mini-bars"
+                        role="img"
+                        aria-label={`${group.event_count} occurrences over time`}
+                      >
+                        <For each={histogram}>
+                          {(count) => (
+                            <span
+                              class="mini-bar"
+                              classList={{ zero: count === 0 }}
+                              style={`height:${
+                                count
+                                  ? Math.max(
+                                      8,
+                                      Math.round((count / maxCount) * 100)
+                                    )
+                                  : 2
+                              }%`}
+                              title={`${count} ${
+                                count === 1 ? "event" : "events"
+                              }`}
+                            />
+                          )}
+                        </For>
                       </div>
                       <div class="group-count-cell">
                         <span
