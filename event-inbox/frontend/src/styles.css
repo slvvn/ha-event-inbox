@@ -256,7 +256,7 @@ input.control:focus {
 .list-head,
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 120px 118px 118px 64px 96px;
+  grid-template-columns: minmax(0, 1fr) 118px 118px 64px 96px;
   gap: 12px;
   align-items: center;
 }
@@ -320,10 +320,32 @@ input.control:focus {
   min-width: 0;
   flex: 1;
 }
+.row-summary-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .row-summary {
+  flex: 0 1 auto;
+  min-width: 0;
   font-weight: 600;
   font-size: 14px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.webhook-tag {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -822,7 +844,6 @@ pre.code {
     grid-template-columns: 1fr auto;
     gap: 4px 10px;
   }
-  .row-cell.c-webhook,
   .row-cell.c-source,
   .row-cell.c-type,
   .row-cell.c-size {

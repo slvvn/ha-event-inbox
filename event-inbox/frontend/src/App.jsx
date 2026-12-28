@@ -250,9 +250,6 @@ function ListSkeleton() {
               </div>
             </div>
             <div class="row-cell">
-              <div class="skeleton skeleton-line" style="width:74%" />
-            </div>
-            <div class="row-cell">
               <div class="skeleton skeleton-line" style="width:82%" />
             </div>
             <div class="row-cell">
@@ -512,7 +509,6 @@ function EventsView(props) {
       <div class="panel">
         <div class="list-head">
           <span>Event</span>
-          <span>Webhook</span>
           <span>Source</span>
           <span>Type</span>
           <span>Size</span>
@@ -564,12 +560,14 @@ function EventsView(props) {
                           {badge}
                         </span>
                         <div class="row-title">
-                          <div class="row-summary">{ev.summary}</div>
+                          <div class="row-summary-line">
+                            <span class="row-summary">{ev.summary}</span>
+                            <Show when={ev.webhook_name}>
+                              <span class="webhook-tag">{ev.webhook_name}</span>
+                            </Show>
+                          </div>
                           <div class="row-sub">{ev.subtitle || ""}</div>
                         </div>
-                      </div>
-                      <div class="row-cell c-webhook">
-                        {ev.webhook_name || "—"}
                       </div>
                       <div class="row-cell c-source mono">{ev.source_ip}</div>
                       <div class="row-cell c-type">
