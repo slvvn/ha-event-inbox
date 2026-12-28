@@ -32,6 +32,64 @@ export function webhookColor(name, id) {
   return WEBHOOK_COLORS[Math.floor(seededRandom(seed) * WEBHOOK_COLORS.length)];
 }
 
+export function fmtShortDate(value) {
+  if (value === null || value === undefined) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function buildEventHistogram(events, range, now = Date.now(), bucketCount = 24) {
+  const rangeMs = {
+    "1h": 60 * 60 * 1000,
+    "1": 24 * 60 * 60 * 1000,
+    "7": 7 * 24 * 60 * 60 * 1000,
+    "30": 30 * 24 * 60 * 60 * 1000,
+  };
+  const times = (events || [])
+    .map((ev) => Date.parse(ev.received_at))
+    .filter((t) => Number.isFinite(t));
+
+  let start;
+  let end;
+  if (rangeMs[range]) {
+    end = now;
+    start = end - rangeMs[range];
+  } else {
+    const minT = times.length ? Math.min(...times) : now - 3600 * 1000;
+    const maxT = times.length ? Math.max(...times) : now;
+    end = Math.max(now, maxT);
+    start = Math.min(minT, end - 3600 * 1000);
+  }
+
+  const span = Math.max(1, end - start);
+  const step = span / bucketCount;
+  const counts = new Array(bucketCount).fill(0);
+  for (const t of times) {
+    if (t < start || t > end + 1) continue;
+    let index = Math.floor((t - start) / step);
+    if (index >= bucketCount) index = bucketCount - 1;
+    if (index < 0) index = 0;
+    counts[index] += 1;
+  }
+
+  return {
+    start,
+    end,
+    max: Math.max(1, ...counts),
+    buckets: counts.map((count, index) => ({
+      count,
+      start: start + index * step,
+      end: start + (index + 1) * step,
+    })),
+  };
+}
+
 export function fmtBytes(n) {
   const value = Number(n) || 0;
   if (value < 1024) return value + " B";

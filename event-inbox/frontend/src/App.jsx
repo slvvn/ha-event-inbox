@@ -1,10 +1,20 @@
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
 import { api } from "./api";
 import {
+  buildEventHistogram,
   extractFields,
   flattenPayload,
   fmtBytes,
   fmtDate,
+  fmtShortDate,
   highlightJson,
   kindOf,
   prettyText,
@@ -566,6 +576,9 @@ function EventsView(props) {
   const total = () => data()?.total ?? 0;
   const totalPages = () => data()?.total_pages ?? 1;
   const currentPage = () => data()?.page ?? props.page();
+  const histogram = createMemo(() =>
+    buildEventHistogram(expandedEvents(), props.range())
+  );
 
   let searchInput;
 
@@ -862,6 +875,47 @@ function EventsView(props) {
                             </div>
                           </Show>
                           <Show when={!expandedLoading() && !expandedError()}>
+                            <Show when={expandedEvents().length > 0}>
+                              <div class="group-chart">
+                                <div class="group-chart-head">
+                                  <span class="group-chart-title">Occurrences</span>
+                                  <span class="group-chart-meta">
+                                    {group.event_count} total
+                                  </span>
+                                </div>
+                                <div
+                                  class="group-bars"
+                                  role="img"
+                                  aria-label="Occurrence frequency over time"
+                                >
+                                  <For each={histogram().buckets}>
+                                    {(bucket) => (
+                                      <div
+                                        class="group-bar"
+                                        classList={{ zero: bucket.count === 0 }}
+                                        style={`height:${
+                                          bucket.count
+                                            ? Math.max(
+                                                10,
+                                                Math.round(
+                                                  (bucket.count / histogram().max) * 100
+                                                )
+                                              )
+                                            : 2
+                                        }%`}
+                                        title={`${bucket.count} ${
+                                          bucket.count === 1 ? "event" : "events"
+                                        }`}
+                                      />
+                                    )}
+                                  </For>
+                                </div>
+                                <div class="group-chart-axis">
+                                  <span>{fmtShortDate(histogram().start)}</span>
+                                  <span>{fmtShortDate(histogram().end)}</span>
+                                </div>
+                              </div>
+                            </Show>
                             <For each={expandedEvents()}>
                               {(ev) => (
                                 <a
