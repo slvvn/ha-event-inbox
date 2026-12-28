@@ -94,6 +94,7 @@ def api_events(
     summary: str | None = None,
     page: int = 1,
     page_size: int = 50,
+    include_body: bool = False,
 ) -> dict[str, Any]:
     days, hours = _parse_range(range)
     return db.list_events(
@@ -104,6 +105,7 @@ def api_events(
         summary=summary,
         page=max(1, page),
         page_size=max(1, min(100, page_size)),
+        include_body=include_body,
     )
 
 

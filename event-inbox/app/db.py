@@ -465,6 +465,7 @@ def list_events(
     page_size: int = PAGE_SIZE,
     webhook: str | None = None,
     summary: str | None = None,
+    include_body: bool = False,
 ) -> dict[str, Any]:
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
@@ -481,11 +482,12 @@ def list_events(
         )
         total_pages = max(1, (total + page_size - 1) // page_size)
         page = min(page, total_pages)
+        body_select = ", e.body_json" if include_body else ""
         rows = conn.execute(
             f"""
             SELECT e.id, e.received_at, e.source_ip, e.content_type,
                    e.size_bytes, e.summary, e.subtitle, e.webhook_id,
-                   w.name AS webhook_name
+                   w.name AS webhook_name{body_select}
             {from_sql}
             {where_sql}
             ORDER BY e.received_at DESC, e.id DESC
@@ -494,8 +496,24 @@ def list_events(
             params + [page_size, (page - 1) * page_size],
         ).fetchall()
 
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        item = dict(row)
+        if include_body:
+            raw_json = item.pop("body_json", None)
+            item["is_json"] = raw_json is not None
+            if raw_json is not None:
+                try:
+                    item["body_json"] = json.loads(raw_json)
+                except Exception:
+                    item["is_json"] = False
+                    item["body_json"] = None
+            else:
+                item["body_json"] = None
+        items.append(item)
+
     return {
-        "items": [dict(row) for row in rows],
+        "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,

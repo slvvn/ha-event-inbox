@@ -26,7 +26,7 @@ async function request(path, options = {}) {
   return data;
 }
 
-function eventParams({ q = "", range = "", webhook = "", summary = "", page = 1, pageSize = 0 } = {}) {
+function eventParams({ q = "", range = "", webhook = "", summary = "", page = 1, pageSize = 0, includeBody = false } = {}) {
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   if (range && range !== "all") params.set("range", range);
@@ -34,6 +34,7 @@ function eventParams({ q = "", range = "", webhook = "", summary = "", page = 1,
   if (summary) params.set("summary", summary);
   if (page > 1) params.set("page", String(page));
   if (pageSize) params.set("page_size", String(pageSize));
+  if (includeBody) params.set("include_body", "1");
   return params.toString();
 }
 

@@ -1101,6 +1101,38 @@ function EventsView(props) {
   );
 }
 
+function DistributionValue(props) {
+  return (
+    <li class="dist-value">
+      <div class="dist-value-row">
+        <span class="dist-value-label" title={props.value}>
+          {props.value}
+        </span>
+        <span class="dist-value-stat">
+          {props.count} · {props.pct}%
+        </span>
+      </div>
+      <div class="dist-bar" aria-hidden="true">
+        <span style={`width:${Math.max(props.pct, 2)}%`} />
+      </div>
+    </li>
+  );
+}
+
+function DistributionValues(props) {
+  return (
+    <For each={props.values}>
+      {(value) => (
+        <DistributionValue
+          value={value.value}
+          count={value.count}
+          pct={value.pct}
+        />
+      )}
+    </For>
+  );
+}
+
 function EventDetail(props) {
   const [ev, setEv] = createSignal(null);
   const [loading, setLoading] = createSignal(true);
@@ -1120,6 +1152,7 @@ function EventDetail(props) {
         summary: data.summary,
         page,
         pageSize: 100,
+        includeBody: true,
       });
       if (mySeq !== seq) return;
       const items = res.items || [];
@@ -1231,6 +1264,42 @@ function EventDetail(props) {
   };
 
   const fields = () => (ev() ? extractFields(ev().body_json) : []);
+  const summaryDistribution = createMemo(() => {
+    const current = ev();
+    if (!current || !current.is_json || !current.body_json) return [];
+    const keys = extractFields(current.body_json).map(([key]) => key);
+    if (!keys.length) return [];
+    const events = groupEvents();
+    if (events.length <= 1) return [];
+    const countsByKey = new Map(keys.map((key) => [key, new Map()]));
+    for (const item of events) {
+      if (!item.body_json) continue;
+      for (const [key, raw] of extractFields(item.body_json)) {
+        const counts = countsByKey.get(key);
+        if (!counts) continue;
+        const text = String(raw);
+        counts.set(text, (counts.get(text) || 0) + 1);
+      }
+    }
+    return keys
+      .map((key) => {
+        const counts = countsByKey.get(key);
+        const sorted = [...counts.entries()].sort(
+          (a, b) => b[1] - a[1] || a[0].localeCompare(b[0])
+        );
+        const total = sorted.reduce((sum, [, count]) => sum + count, 0);
+        return {
+          key,
+          total,
+          values: sorted.map(([value, count]) => ({
+            value,
+            count,
+            pct: total ? Math.max(1, Math.round((count / total) * 100)) : 0,
+          })),
+        };
+      })
+      .filter((entry) => entry.total > 0);
+  });
   const showTable = () => !!ev() && ev().is_json && !raw();
   const payloadRows = () =>
     ev() && ev().is_json ? flattenPayload(ev().body_json) : [];
@@ -1447,6 +1516,51 @@ function EventDetail(props) {
                 </dl>
               </div>
             </div>
+            <Show
+              when={!groupLoading() && summaryDistribution().length > 0}
+            >
+              <div class="card sidebar-card">
+                <div class="side-block">
+                  <h2 class="side-title">Summary distribution</h2>
+                  <div class="dist-list">
+                    <For each={summaryDistribution()}>
+                      {(entry) => (
+                        <div class="dist-key">
+                          <div class="dist-key-head">
+                            <span class="dist-key-name" title={entry.key}>
+                              {entry.key}
+                            </span>
+                            <span
+                              class="dist-key-total"
+                              title={`${entry.total} occurrences include this field`}
+                            >
+                              {entry.total}
+                            </span>
+                          </div>
+                          <ul class="dist-values">
+                            <DistributionValues
+                              values={entry.values.slice(0, 5)}
+                            />
+                          </ul>
+                          <Show when={entry.values.length > 5}>
+                            <details class="dist-more">
+                              <summary>
+                                Show {entry.values.length - 5} more
+                              </summary>
+                              <ul class="dist-values">
+                                <DistributionValues
+                                  values={entry.values.slice(5)}
+                                />
+                              </ul>
+                            </details>
+                          </Show>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </div>
+            </Show>
           </aside>
 
           <div class="detail-main">

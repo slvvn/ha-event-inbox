@@ -907,9 +907,104 @@ input.control:focus {
   min-width: 0;
   position: sticky;
   top: 76px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 .sidebar-card {
   margin-bottom: 0;
+}
+.dist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dist-key + .dist-key {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.dist-key-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.dist-key-name {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.dist-key-total {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.dist-values {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dist-value-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.dist-value-label {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dist-value-stat {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dist-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.dist-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent-ink);
+}
+.dist-more {
+  margin-top: 6px;
+}
+.dist-more summary {
+  cursor: pointer;
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 0;
+}
+.dist-more summary:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+.dist-more .dist-values {
+  margin-top: 6px;
+  max-height: 220px;
+  overflow: auto;
 }
 .side-block {
   padding: 14px 16px;
