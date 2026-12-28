@@ -605,18 +605,13 @@ input.control:focus {
 pre.code {
   margin: 0;
   padding: 14px 16px;
-  overflow: auto;
-  max-height: 640px;
   background: var(--code-bg);
   color: var(--code-text);
   border-radius: 0;
   font: 12px/1.55 var(--mono);
   tab-size: 2;
-  white-space: pre;
-}
-.payload-table-wrap {
-  max-height: 640px;
-  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .payload-table {
   width: 100%;
