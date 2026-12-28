@@ -1355,38 +1355,16 @@ function EventDetail(props) {
           <div class="detail-head-main">
             <h1 class="detail-title">{ev().summary}</h1>
             <div class="detail-meta">
-              <Show
-                when={
-                  ev().webhook_name ||
-                  (!groupLoading() && groupTotal() > 1 && groupIndex() >= 0)
-                }
-              >
+              <Show when={ev().webhook_name}>
                 <div class="detail-meta-primary">
-                  <Show when={ev().webhook_name}>
-                    <span class="detail-webhook">
-                      <span
-                        class="webhook-swatch"
-                        style={`--tag-color:${webhookColor(ev().webhook_name, ev().webhook_id)}`}
-                        aria-hidden="true"
-                      />
-                      {ev().webhook_name}
-                    </span>
-                  </Show>
-                  <Show
-                    when={
-                      ev().webhook_name &&
-                      !groupLoading() &&
-                      groupTotal() > 1 &&
-                      groupIndex() >= 0
-                    }
-                  >
-                    <span class="meta-sep" aria-hidden="true">·</span>
-                  </Show>
-                  <Show when={!groupLoading() && groupTotal() > 1 && groupIndex() >= 0}>
-                    <span class="detail-occurrence">
-                      Occurrence {groupIndex() + 1} of {groupTotal()}
-                    </span>
-                  </Show>
+                  <span class="detail-webhook">
+                    <span
+                      class="webhook-swatch"
+                      style={`--tag-color:${webhookColor(ev().webhook_name, ev().webhook_id)}`}
+                      aria-hidden="true"
+                    />
+                    {ev().webhook_name}
+                  </span>
                 </div>
               </Show>
               <div class="detail-meta-line">
