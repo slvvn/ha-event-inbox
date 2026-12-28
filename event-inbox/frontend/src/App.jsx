@@ -5,6 +5,7 @@ import {
   flattenPayload,
   fmtBytes,
   fmtDate,
+  highlightJson,
   kindOf,
   prettyText,
   relTime,
@@ -870,8 +871,7 @@ function EventDetail(props) {
   function copyPayload() {
     const event = ev();
     if (!event) return;
-    const text =
-      event.is_json && !raw() ? prettyText(event.body_json) : event.body_text;
+    const text = event.is_json ? prettyText(event.body_json) : event.body_text;
     if (navigator.clipboard?.writeText) {
       navigator.clipboard
         .writeText(text)
@@ -952,7 +952,17 @@ function EventDetail(props) {
               </div>
               <Show
                 when={showTable()}
-                fallback={<pre class="code">{ev().body_text}</pre>}
+                fallback={
+                  <Show
+                    when={ev().is_json}
+                    fallback={<pre class="code">{ev().body_text}</pre>}
+                  >
+                    <pre
+                      class="code"
+                      innerHTML={highlightJson(ev().body_json)}
+                    />
+                  </Show>
+                }
               >
                 <div class="payload-table-wrap">
                   <table class="payload-table">
