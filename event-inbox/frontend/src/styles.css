@@ -442,6 +442,87 @@ input.control:focus {
 .size {
   font-variant-numeric: tabular-nums;
 }
+.group-head,
+.group-row {
+  grid-template-columns: minmax(0, 1fr) 72px 96px;
+}
+.group-row {
+  cursor: pointer;
+}
+.group-row.open {
+  border-bottom: 0;
+}
+.group-count-cell {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+.group-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.group-events {
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+}
+.group-events:last-child {
+  border-bottom: 0;
+}
+.group-event {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 118px 64px 52px;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 16px 8px 51px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.group-event:hover {
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+}
+.group-event-time {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.group-event-size {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.group-event-open {
+  color: var(--accent);
+  font-weight: 600;
+  text-align: right;
+  font-size: 12px;
+}
+.group-event-loading {
+  padding: 10px 16px 10px 51px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.group-event-loading.error {
+  color: var(--danger);
+}
+.skeleton-count {
+  width: 28px;
+  height: 22px;
+  border-radius: 5px;
+}
 .empty {
   padding: 48px 20px;
   text-align: center;
@@ -1015,6 +1096,22 @@ pre.code {
   .row-time {
     grid-column: 2;
     grid-row: 1;
+  }
+  .group-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 4px 10px;
+  }
+  .group-row .row-time {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .group-event {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-left: 16px;
+  }
+  .group-event-source,
+  .group-event-size {
+    display: none;
   }
   .settings-grid {
     grid-template-columns: 1fr;

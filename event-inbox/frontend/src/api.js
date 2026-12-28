@@ -26,15 +26,25 @@ async function request(path, options = {}) {
   return data;
 }
 
+function eventParams({ q = "", range = "", webhook = "", summary = "", page = 1, pageSize = 0 } = {}) {
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (range && range !== "all") params.set("range", range);
+  if (webhook) params.set("webhook", webhook);
+  if (summary) params.set("summary", summary);
+  if (page > 1) params.set("page", String(page));
+  if (pageSize) params.set("page_size", String(pageSize));
+  return params.toString();
+}
+
 export const api = {
-  events({ q = "", range = "", webhook = "", page = 1 } = {}) {
-    const params = new URLSearchParams();
-    if (q) params.set("q", q);
-    if (range && range !== "all") params.set("range", range);
-    if (webhook) params.set("webhook", webhook);
-    if (page > 1) params.set("page", String(page));
-    const qs = params.toString();
+  events(options = {}) {
+    const qs = eventParams(options);
     return request("api/events" + (qs ? "?" + qs : ""));
+  },
+  groups(options = {}) {
+    const qs = eventParams(options);
+    return request("api/groups" + (qs ? "?" + qs : ""));
   },
   event(id) {
     return request("api/events/" + encodeURIComponent(id));

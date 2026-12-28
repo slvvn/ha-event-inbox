@@ -55,7 +55,8 @@ Tools: `list_events`, `get_event`, `list_webhooks`, `create_webhook`,
 
 ## API
 
-- `GET /api/events?q=&range=&webhook=&page=` — paged event list (UI port, ingress only)
+- `GET /api/events?q=&range=&webhook=&summary=&page=` — paged event list (UI port, ingress only)
+- `GET /api/groups?q=&range=&webhook=&page=` — events grouped by webhook + title
 - `GET /api/events/{id}` — event detail
 - `GET/POST /api/settings`, `POST /api/mcp/rotate-token`
 - `GET/POST /api/webhooks`, `POST /api/webhooks/{id}/rotate`,

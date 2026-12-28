@@ -329,7 +329,7 @@ function ListSkeleton() {
     <div class="skeleton-list" role="status" aria-label="Loading events">
       <For each={widths}>
         {(width) => (
-          <div class="row skeleton-row">
+          <div class="row group-row skeleton-row">
             <div class="row-main">
               <span class="kind-dot skeleton" />
               <div class="row-title">
@@ -340,14 +340,8 @@ function ListSkeleton() {
                 />
               </div>
             </div>
-            <div class="row-cell">
-              <div class="skeleton skeleton-line" style="width:82%" />
-            </div>
-            <div class="row-cell">
-              <div class="skeleton skeleton-line" style="width:76%" />
-            </div>
-            <div class="row-cell">
-              <div class="skeleton skeleton-line" style="width:60%" />
+            <div class="group-count-cell">
+              <div class="skeleton skeleton-count" />
             </div>
             <div class="row-time">
               <div
@@ -511,16 +505,25 @@ function EventsView(props) {
   const [data, setData] = createSignal(null);
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal("");
+  const [expandedKey, setExpandedKey] = createSignal("");
+  const [expandedEvents, setExpandedEvents] = createSignal([]);
+  const [expandedLoading, setExpandedLoading] = createSignal(false);
+  const [expandedError, setExpandedError] = createSignal("");
   let debounceTimer;
   let seq = 0;
+  let expandSeq = 0;
   let firstRun = true;
+
+  function groupKey(group) {
+    return `${group.webhook_id ?? "none"}|${group.summary}`;
+  }
 
   async function load() {
     const mySeq = ++seq;
     setLoading(true);
     setError("");
     try {
-      const res = await api.events({
+      const res = await api.groups({
         q: props.query().trim(),
         range: props.range(),
         webhook: props.webhook(),
@@ -542,6 +545,11 @@ function EventsView(props) {
     props.webhook();
     props.page();
     props.refresh();
+    expandSeq++;
+    setExpandedKey("");
+    setExpandedEvents([]);
+    setExpandedLoading(false);
+    setExpandedError("");
     clearTimeout(debounceTimer);
     const delay = firstRun ? 0 : 150;
     firstRun = false;
@@ -551,6 +559,7 @@ function EventsView(props) {
   onCleanup(() => {
     clearTimeout(debounceTimer);
     seq++;
+    expandSeq++;
   });
 
   const items = () => data()?.items || [];
@@ -615,6 +624,49 @@ function EventsView(props) {
   function onRangeChange(event) {
     props.setRange(event.currentTarget.value);
     props.setPage(1);
+  }
+
+  async function toggleGroup(group) {
+    const key = groupKey(group);
+    if (expandedKey() === key) {
+      expandSeq++;
+      setExpandedKey("");
+      setExpandedEvents([]);
+      setExpandedLoading(false);
+      setExpandedError("");
+      return;
+    }
+    setExpandedKey(key);
+    setExpandedEvents([]);
+    setExpandedError("");
+    setExpandedLoading(true);
+    const mySeq = ++expandSeq;
+    try {
+      const res = await api.events({
+        q: props.query().trim(),
+        range: props.range(),
+        webhook: group.webhook_name || "",
+        summary: group.summary,
+        page: 1,
+        pageSize: 100,
+      });
+      if (mySeq !== expandSeq) return;
+      setExpandedEvents(res.items || []);
+    } catch (err) {
+      if (mySeq === expandSeq) {
+        setExpandedError(err?.message || "Failed to load events");
+      }
+    } finally {
+      if (mySeq === expandSeq) setExpandedLoading(false);
+    }
+  }
+
+  function onGroupKeyDown(event, group) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      toggleGroup(group);
+    }
   }
 
   return (
@@ -704,12 +756,10 @@ function EventsView(props) {
       </div>
 
       <div class="panel">
-        <div class="list-head">
+        <div class="list-head group-head">
           <span>Event</span>
-          <span>Source</span>
-          <span>Type</span>
-          <span>Size</span>
-          <span style="text-align:right">Received</span>
+          <span style="text-align:right">Count</span>
+          <span style="text-align:right">Last seen</span>
         </div>
 
         <Show
@@ -741,56 +791,103 @@ function EventsView(props) {
               }
             >
               <For each={items()}>
-                {(ev) => {
-                  const kind = kindOf(ev.content_type);
+                {(group) => {
+                  const key = groupKey(group);
+                  const kind = kindOf(group.content_type);
                   const badge = kind === "json" ? "{ }" : kind === "text" ? "TXT" : "…";
+                  const isOpen = () => expandedKey() === key;
                   return (
-                    <a
-                      class="row"
-                      href={`events/${ev.id}`}
-                      onClick={(event) =>
-                        props.onLinkClick(event, `events/${ev.id}`)
-                      }
-                    >
-                      <div class="row-main">
-                        <span class="kind-dot" classList={{ text: kind === "text", other: kind === "other" }}>
-                          {badge}
-                        </span>
-                        <div class="row-title">
-                          <div class="row-summary-line">
-                            <span class="row-summary">{ev.summary}</span>
-                            <Show when={ev.webhook_name}>
-                              <button
-                                type="button"
-                                class="webhook-tag"
-                                classList={{
-                                  active: props.webhook() === ev.webhook_name,
-                                }}
-                                style={`--tag-color:${webhookColor(ev.webhook_name, ev.webhook_id)}`}
-                                title={`Filter by ${ev.webhook_name}`}
-                                aria-pressed={props.webhook() === ev.webhook_name}
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                  filterWebhook(ev.webhook_name);
-                                }}
-                              >
-                                {ev.webhook_name}
-                              </button>
-                            </Show>
+                    <>
+                      <div
+                        class="row group-row"
+                        classList={{ open: isOpen() }}
+                        role="button"
+                        tabindex="0"
+                        aria-expanded={isOpen()}
+                        onClick={() => toggleGroup(group)}
+                        onKeyDown={(event) => onGroupKeyDown(event, group)}
+                      >
+                        <div class="row-main">
+                          <span
+                            class="kind-dot"
+                            classList={{ text: kind === "text", other: kind === "other" }}
+                          >
+                            {badge}
+                          </span>
+                          <div class="row-title">
+                            <div class="row-summary-line">
+                              <span class="row-summary">{group.summary}</span>
+                              <Show when={group.webhook_name}>
+                                <button
+                                  type="button"
+                                  class="webhook-tag"
+                                  classList={{
+                                    active: props.webhook() === group.webhook_name,
+                                  }}
+                                  style={`--tag-color:${webhookColor(group.webhook_name, group.webhook_id)}`}
+                                  title={`Filter by ${group.webhook_name}`}
+                                  aria-pressed={props.webhook() === group.webhook_name}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    filterWebhook(group.webhook_name);
+                                  }}
+                                >
+                                  {group.webhook_name}
+                                </button>
+                              </Show>
+                            </div>
+                            <div class="row-sub">{group.subtitle || ""}</div>
                           </div>
-                          <div class="row-sub">{ev.subtitle || ""}</div>
+                        </div>
+                        <div class="group-count-cell">
+                          <span
+                            class="group-count-badge"
+                            title={`${group.event_count} ${group.event_count === 1 ? "event" : "events"}`}
+                          >
+                            {group.event_count}
+                          </span>
+                        </div>
+                        <div class="row-time" title={fmtDate(group.last_seen)}>
+                          {relTime(group.last_seen)}
                         </div>
                       </div>
-                      <div class="row-cell c-source mono">{ev.source_ip}</div>
-                      <div class="row-cell c-type">
-                        {String(ev.content_type || "").split(";")[0]}
-                      </div>
-                      <div class="row-cell c-size size">{fmtBytes(ev.size_bytes)}</div>
-                      <div class="row-time" title={fmtDate(ev.received_at)}>
-                        {relTime(ev.received_at)}
-                      </div>
-                    </a>
+                      <Show when={isOpen()}>
+                        <div class="group-events">
+                          <Show when={expandedLoading()}>
+                            <div class="group-event-loading">Loading events…</div>
+                          </Show>
+                          <Show when={!expandedLoading() && expandedError()}>
+                            <div class="group-event-loading error">
+                              {expandedError()}
+                            </div>
+                          </Show>
+                          <Show when={!expandedLoading() && !expandedError()}>
+                            <For each={expandedEvents()}>
+                              {(ev) => (
+                                <a
+                                  class="group-event"
+                                  href={`events/${ev.id}`}
+                                  onClick={(event) =>
+                                    props.onLinkClick(event, `events/${ev.id}`)
+                                  }
+                                >
+                                  <span class="group-event-time">
+                                    {fmtDate(ev.received_at)}
+                                  </span>
+                                  <span class="group-event-source mono">
+                                    {ev.source_ip || "—"}
+                                  </span>
+                                  <span class="group-event-size">
+                                    {fmtBytes(ev.size_bytes)}
+                                  </span>
+                                  <span class="group-event-open">Open</span>
+                                </a>
+                              )}
+                            </For>
+                          </Show>
+                        </div>
+                      </Show>
+                    </>
                   );
                 }}
               </For>
@@ -802,7 +899,7 @@ function EventsView(props) {
       <div class="list-foot">
         <Show when={data()}>
           <span>
-            Showing {items().length} of {total()} events
+            Showing {items().length} of {total()} groups
           </span>
         </Show>
         <Show when={totalPages() > 1}>

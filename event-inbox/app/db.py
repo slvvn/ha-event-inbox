@@ -377,16 +377,13 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def list_events(
+def _event_filters(
     q: str = "",
     days: int | None = None,
     hours: int | None = None,
-    page: int = 1,
-    page_size: int = PAGE_SIZE,
     webhook: str | None = None,
-) -> dict[str, Any]:
-    page = max(1, int(page or 1))
-    page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
+    summary: str | None = None,
+) -> tuple[str, list[Any]]:
     where: list[str] = []
     params: list[Any] = []
 
@@ -407,6 +404,11 @@ def list_events(
         where.append("lower(coalesce(w.name, '')) = lower(?)")
         params.append(webhook_name)
 
+    title = (summary or "").strip()
+    if title:
+        where.append("e.summary = ?")
+        params.append(title)
+
     query = (q or "").strip().lower()
     if query:
         pattern = "%" + _escape_like(query) + "%"
@@ -422,6 +424,21 @@ def list_events(
         params.extend([pattern] * 6)
 
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+    return where_sql, params
+
+
+def list_events(
+    q: str = "",
+    days: int | None = None,
+    hours: int | None = None,
+    page: int = 1,
+    page_size: int = PAGE_SIZE,
+    webhook: str | None = None,
+    summary: str | None = None,
+) -> dict[str, Any]:
+    page = max(1, int(page or 1))
+    page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
+    where_sql, params = _event_filters(q, days, hours, webhook, summary)
     from_sql = (
         "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
     )
@@ -443,6 +460,69 @@ def list_events(
             {where_sql}
             ORDER BY e.received_at DESC, e.id DESC
             LIMIT ? OFFSET ?
+            """,
+            params + [page_size, (page - 1) * page_size],
+        ).fetchall()
+
+    return {
+        "items": [dict(row) for row in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
+
+def list_groups(
+    q: str = "",
+    days: int | None = None,
+    hours: int | None = None,
+    page: int = 1,
+    page_size: int = PAGE_SIZE,
+    webhook: str | None = None,
+) -> dict[str, Any]:
+    page = max(1, int(page or 1))
+    page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
+    where_sql, params = _event_filters(q, days, hours, webhook)
+    from_sql = (
+        "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
+    )
+
+    with _db() as conn:
+        total = int(
+            conn.execute(
+                f"""
+                SELECT COUNT(*) AS c FROM (
+                    SELECT 1 {from_sql} {where_sql}
+                    GROUP BY COALESCE(e.webhook_id, -1), e.summary
+                )
+                """,
+                params,
+            ).fetchone()["c"]
+        )
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, total_pages)
+        rows = conn.execute(
+            f"""
+            SELECT g.summary, g.webhook_id, g.webhook_name, g.event_count,
+                   g.first_seen, g.last_seen, g.latest_event_id,
+                   e.subtitle, e.content_type, e.source_ip
+            FROM (
+                SELECT e.summary AS summary,
+                       e.webhook_id AS webhook_id,
+                       MAX(w.name) AS webhook_name,
+                       COUNT(*) AS event_count,
+                       MIN(e.received_at) AS first_seen,
+                       MAX(e.received_at) AS last_seen,
+                       MAX(e.id) AS latest_event_id
+                {from_sql}
+                {where_sql}
+                GROUP BY COALESCE(e.webhook_id, -1), e.summary
+                ORDER BY last_seen DESC, latest_event_id DESC
+                LIMIT ? OFFSET ?
+            ) g
+            JOIN events e ON e.id = g.latest_event_id
+            ORDER BY g.last_seen DESC, g.latest_event_id DESC
             """,
             params + [page_size, (page - 1) * page_size],
         ).fetchall()

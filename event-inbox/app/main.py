@@ -74,29 +74,55 @@ class SettingsIn(BaseModel):
     retention_days: int = Field(ge=7, le=3650)
 
 
+def _parse_range(value: str | None) -> tuple[int | None, int | None]:
+    days: int | None = None
+    hours: int | None = None
+    if value:
+        clean = value.strip().lower()
+        if clean in ("1h", "hour", "1hour"):
+            hours = 1
+        elif clean.isdigit():
+            days = int(clean)
+    return days, hours
+
+
 @ui_app.get("/api/events")
 def api_events(
     q: str = "",
     range: str | None = None,
     webhook: str | None = None,
+    summary: str | None = None,
     page: int = 1,
+    page_size: int = 50,
 ) -> dict[str, Any]:
-    days: int | None = None
-    hours: int | None = None
-    if range:
-        value = range.strip().lower()
-        if value in ("1h", "hour", "1hour"):
-            hours = 1
-        elif value == "all":
-            pass
-        elif value.isdigit():
-            days = int(value)
+    days, hours = _parse_range(range)
     return db.list_events(
         q=q,
         days=days,
         hours=hours,
         webhook=webhook,
+        summary=summary,
         page=max(1, page),
+        page_size=max(1, min(100, page_size)),
+    )
+
+
+@ui_app.get("/api/groups")
+def api_groups(
+    q: str = "",
+    range: str | None = None,
+    webhook: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> dict[str, Any]:
+    days, hours = _parse_range(range)
+    return db.list_groups(
+        q=q,
+        days=days,
+        hours=hours,
+        webhook=webhook,
+        page=max(1, page),
+        page_size=max(1, min(100, page_size)),
     )
 
 
