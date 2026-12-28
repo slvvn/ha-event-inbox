@@ -226,6 +226,71 @@ function App() {
   );
 }
 
+function RefreshIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 0 1-15.5 6.3L3 16" />
+      <path d="M3 21v-5h5" />
+      <path d="M3 12a9 9 0 0 1 15.5-6.3L21 8" />
+      <path d="M21 3v5h-5" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+      <path d="M10 11v6" />
+      <path d="M14 11v6" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+function ChevronLeftIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m15 18-6-6 6-6" />
+    </svg>
+  );
+}
+
+function ChevronRightIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m9 18 6-6-6-6" />
+    </svg>
+  );
+}
+
+function CodeIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m16 18 6-6-6-6" />
+      <path d="m8 6-6 6 6 6" />
+    </svg>
+  );
+}
+
 function CopyIcon() {
   return (
     <svg
@@ -514,7 +579,7 @@ function EventsView(props) {
             props.toast("Refreshed");
           }}
         >
-          Refresh
+          <RefreshIcon /> Refresh
         </button>
       </div>
 
@@ -539,7 +604,7 @@ function EventsView(props) {
                   type="button"
                   onClick={() => props.setRefresh((n) => n + 1)}
                 >
-                  Retry
+                  <RefreshIcon /> Retry
                 </button>
               </div>
             </div>
@@ -617,7 +682,7 @@ function EventsView(props) {
               disabled={currentPage() <= 1}
               onClick={() => props.setPage(currentPage() - 1)}
             >
-              Previous
+              <ChevronLeftIcon /> Previous
             </button>
             <span>
               Page {currentPage()} of {totalPages()}
@@ -628,7 +693,7 @@ function EventsView(props) {
               disabled={currentPage() >= totalPages()}
               onClick={() => props.setPage(currentPage() + 1)}
             >
-              Next
+              Next <ChevronRightIcon />
             </button>
           </div>
         </Show>
@@ -733,7 +798,7 @@ function EventDetail(props) {
                 <h2>Payload</h2>
                 <div class="copy-row">
                   <button class="btn sm" type="button" onClick={copyPayload}>
-                    Copy body
+                    <CopyIcon /> Copy body
                   </button>
                   <Show when={ev().is_json}>
                     <button
@@ -741,7 +806,7 @@ function EventDetail(props) {
                       type="button"
                       onClick={() => setRaw((value) => !value)}
                     >
-                      {raw() ? "Pretty" : "Raw"}
+                      <CodeIcon /> {raw() ? "Pretty" : "Raw"}
                     </button>
                   </Show>
                 </div>
@@ -981,7 +1046,7 @@ function SettingsView(props) {
               {error()}
               <div style="margin-top:10px">
                 <button class="btn sm" type="button" onClick={load}>
-                  Retry
+                  <RefreshIcon /> Retry
                 </button>
               </div>
             </div>
@@ -1031,7 +1096,7 @@ function SettingsView(props) {
                                 disabled={busyWebhookId() === webhook.id}
                                 onClick={() => rotateWebhook(webhook)}
                               >
-                                Rotate
+                                <RefreshIcon /> Rotate
                               </button>
                               <button
                                 class="btn sm danger"
@@ -1047,7 +1112,7 @@ function SettingsView(props) {
                                 }
                                 onClick={() => deleteWebhook(webhook)}
                               >
-                                Delete
+                                <TrashIcon /> Delete
                               </button>
                             </div>
                           </div>
@@ -1099,7 +1164,7 @@ function SettingsView(props) {
                         disabled={creatingWebhook()}
                         onClick={createWebhook}
                       >
-                        Create
+                        <PlusIcon /> Create
                       </button>
                     </div>
                   </div>
@@ -1136,7 +1201,7 @@ function SettingsView(props) {
                       disabled={saving()}
                       onClick={saveRetention}
                     >
-                      Save
+                      <CheckIcon /> Save
                     </button>
                     <span class="note">Cleanup runs hourly; older events are deleted.</span>
                   </div>
@@ -1175,7 +1240,7 @@ function SettingsView(props) {
                       disabled={rotatingMcp()}
                       onClick={rotateMcp}
                     >
-                      Rotate
+                      <RefreshIcon /> Rotate
                     </button>
                   </div>
                   <p class="hint">
