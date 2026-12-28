@@ -380,8 +380,8 @@ function ListSkeleton() {
 }
 
 function DetailSkeleton() {
-  const codeWidths = [70, 44, 84, 60, 76, 50, 88, 42, 66, 54];
-  const metaCounts = [6, 6];
+  const codeWidths = [70, 44, 84, 60, 76, 50, 88, 42];
+  const fieldWidths = [52, 68, 40, 74];
   return (
     <div role="status" aria-label="Loading event">
       <div class="detail-head">
@@ -393,10 +393,31 @@ function DetailSkeleton() {
           <div class="card">
             <div class="card-head">
               <div class="skeleton skeleton-heading" />
+            </div>
+            <div class="card-body skeleton-table">
+              <For each={fieldWidths}>
+                {(width) => (
+                  <div class="skeleton-table-row">
+                    <div
+                      class="skeleton skeleton-line"
+                      style="width:48%"
+                    />
+                    <div
+                      class="skeleton skeleton-line"
+                      style={`width:${width}%`}
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div class="skeleton skeleton-heading" />
               <div class="skeleton skeleton-btn" />
             </div>
             <div class="card-body skeleton-table">
-              <For each={codeWidths.slice(0, 8)}>
+              <For each={codeWidths}>
                 {(width) => (
                   <div class="skeleton-table-row">
                     <div
@@ -414,29 +435,27 @@ function DetailSkeleton() {
           </div>
         </div>
         <aside class="detail-sidebar">
-          <For each={metaCounts}>
-            {(count, blockIndex) => (
-              <div class="side-block">
-                <div class="skeleton skeleton-heading skeleton-side-title" />
-                <div class="meta-list">
-                  <For each={Array.from({ length: count })}>
-                    {() => (
-                      <div class="meta-row">
-                        <div
-                          class="skeleton skeleton-line"
-                          style="width:62%"
-                        />
-                        <div
-                          class="skeleton skeleton-line"
-                          style={`width:${blockIndex() === 0 ? 78 : 84}%`}
-                        />
-                      </div>
-                    )}
-                  </For>
-                </div>
+          <div class="card sidebar-card">
+            <div class="side-block">
+              <div class="skeleton skeleton-heading skeleton-side-title" />
+              <div class="meta-list">
+                <For each={[0, 1, 2, 3, 4, 5]}>
+                  {() => (
+                    <div class="meta-row">
+                      <div
+                        class="skeleton skeleton-line"
+                        style="width:62%"
+                      />
+                      <div
+                        class="skeleton skeleton-line"
+                        style="width:78%"
+                      />
+                    </div>
+                  )}
+                </For>
               </div>
-            )}
-          </For>
+            </div>
+          </div>
         </aside>
       </div>
     </div>
@@ -924,6 +943,26 @@ function EventDetail(props) {
 
         <div class="detail-layout">
           <div class="detail-main">
+            <Show when={fields().length > 0}>
+              <div class="card">
+                <div class="card-head">
+                  <h2>Fields</h2>
+                </div>
+                <table class="payload-table fields-table">
+                  <tbody>
+                    <For each={fields()}>
+                      {([key, value]) => (
+                        <tr>
+                          <th scope="row">{key}</th>
+                          <td>{String(value)}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </Show>
+
             <div class="card">
               <div class="card-head">
                 <h2>Payload</h2>
@@ -1015,22 +1054,6 @@ function EventDetail(props) {
                   </div>
                 </dl>
               </div>
-
-              <Show when={fields().length > 0}>
-                <div class="side-block">
-                  <h2 class="side-title">Fields</h2>
-                  <dl class="meta-list">
-                    <For each={fields()}>
-                      {([key, value]) => (
-                        <div class="meta-row">
-                          <dt>{key}</dt>
-                          <dd>{String(value)}</dd>
-                        </div>
-                      )}
-                    </For>
-                  </dl>
-                </div>
-              </Show>
             </div>
           </aside>
         </div>

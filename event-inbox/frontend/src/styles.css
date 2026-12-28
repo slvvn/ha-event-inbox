@@ -643,6 +643,13 @@ pre.code {
   white-space: pre-wrap;
   font-variant-numeric: tabular-nums;
 }
+.fields-table th {
+  width: 30%;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
 .j-key {
   color: var(--code-key);
 }
