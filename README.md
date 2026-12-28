@@ -37,11 +37,27 @@ summary and best-effort device/policy/traffic fields in the event detail.
 | `retention_days` | `90` | Days to keep events (7–3650), editable in Settings |
 | `webhook_host` | `""` | Host/IP shown in the webhook URL (empty = use current browser hostname) |
 
+## MCP server
+
+Event Monitor exposes a **Streamable HTTP MCP server** on port `8100` with a
+secret token in the URL:
+
+```
+http://<HA-host>:8100/mcp/<mcp-token>
+```
+
+Copy the endpoint from **Settings → MCP server** and add it as a remote MCP
+server in your client. Rotating the token invalidates the old URL immediately.
+Bearer auth (`Authorization: Bearer <mcp-token>` on `/mcp`) is also accepted.
+
+Tools: `list_events`, `get_event`, `list_webhooks`, `create_webhook`,
+`rotate_webhook`, `delete_webhook`, `get_stats`.
+
 ## API
 
 - `GET /api/events?q=&range=&page=` — paged event list (UI port, ingress only)
 - `GET /api/events/{id}` — event detail
-- `GET/POST /api/settings`
+- `GET/POST /api/settings`, `POST /api/mcp/rotate-token`
 - `GET/POST /api/webhooks`, `POST /api/webhooks/{id}/rotate`,
   `DELETE /api/webhooks/{id}`
 - `POST /api/test-event`

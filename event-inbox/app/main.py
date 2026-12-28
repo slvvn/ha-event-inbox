@@ -18,8 +18,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import db
+from .mcp_server import MCP_PORT, get_mcp_app
+from .version import APP_VERSION
 
-APP_VERSION = "1.0.8"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 INDEX_FILE = os.path.join(STATIC_DIR, "index.html")
@@ -99,6 +100,8 @@ def api_settings() -> dict[str, Any]:
         "webhooks": db.list_webhooks(),
         "webhook_host": WEBHOOK_HOST,
         "webhook_port": HOOK_PORT,
+        "mcp_port": MCP_PORT,
+        "mcp_token": db.read_mcp_token(),
         "version": APP_VERSION,
         "stats": db.get_stats(),
     }
@@ -148,6 +151,11 @@ def api_delete_webhook(webhook_id: int) -> dict[str, Any]:
     if not db.delete_webhook(webhook_id):
         raise HTTPException(status_code=404, detail="Webhook not found")
     return {"ok": True}
+
+
+@ui_app.post("/api/mcp/rotate-token")
+def api_rotate_mcp_token() -> dict[str, Any]:
+    return {"ok": True, "token": db.rotate_mcp_token()}
 
 
 @ui_app.post("/api/test-event")
@@ -293,14 +301,25 @@ async def _serve() -> None:
             access_log=False,
         )
     )
+    mcp_server = uvicorn.Server(
+        uvicorn.Config(
+            get_mcp_app(),
+            host="0.0.0.0",
+            port=MCP_PORT,
+            log_level="info",
+            access_log=False,
+        )
+    )
     _use_own_signals(ui_server)
     _use_own_signals(hook_server)
+    _use_own_signals(mcp_server)
 
     loop = asyncio.get_running_loop()
 
     def request_stop() -> None:
         ui_server.should_exit = True
         hook_server.should_exit = True
+        mcp_server.should_exit = True
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
@@ -311,13 +330,14 @@ async def _serve() -> None:
     tasks = [
         asyncio.create_task(ui_server.serve()),
         asyncio.create_task(hook_server.serve()),
+        asyncio.create_task(mcp_server.serve()),
         asyncio.create_task(_retention_worker()),
     ]
 
-    await asyncio.gather(tasks[0], tasks[1])
-    for task in tasks[2:]:
+    await asyncio.gather(tasks[0], tasks[1], tasks[2])
+    for task in tasks[3:]:
         task.cancel()
-    await asyncio.gather(*tasks[2:], return_exceptions=True)
+    await asyncio.gather(*tasks[3:], return_exceptions=True)
     log.info("Event Monitor stopped")
 
 

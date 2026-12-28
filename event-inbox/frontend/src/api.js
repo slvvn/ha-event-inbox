@@ -65,6 +65,9 @@ export const api = {
       method: "DELETE",
     });
   },
+  rotateMcpToken() {
+    return request("api/mcp/rotate-token", { method: "POST" });
+  },
   testEvent() {
     return request("api/test-event", { method: "POST" });
   },

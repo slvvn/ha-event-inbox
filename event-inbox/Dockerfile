@@ -14,5 +14,5 @@ COPY app ./app
 COPY --from=frontend /build/dist ./app/static
 COPY run.sh /run-event-inbox.sh
 RUN chmod +x /run-event-inbox.sh
-EXPOSE 8098 8099
+EXPOSE 8098 8099 8100
 ENTRYPOINT ["/run-event-inbox.sh"]

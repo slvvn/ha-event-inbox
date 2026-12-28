@@ -803,6 +803,7 @@ function SettingsView(props) {
   const [creatingWebhook, setCreatingWebhook] = createSignal(false);
   const [busyWebhookId, setBusyWebhookId] = createSignal(null);
   const [newWebhookName, setNewWebhookName] = createSignal("");
+  const [rotatingMcp, setRotatingMcp] = createSignal(false);
 
   async function reload() {
     const data = await api.settings();
@@ -825,30 +826,54 @@ function SettingsView(props) {
 
   onMount(load);
 
-  const webhookUrl = (token) => {
+  function urlBase(port) {
     const current = settings();
     if (!current) return "";
     const configured = (current.webhook_host || "").trim();
-    let base;
-    if (/^https?:\/\//i.test(configured)) {
-      base = configured.replace(/\/+$/, "");
-    } else {
-      base = `http://${configured || window.location.hostname}:${current.webhook_port}`;
-    }
-    return `${base}/hook/${token}`;
-  };
+    if (/^https?:\/\//i.test(configured)) return configured.replace(/\/+$/, "");
+    return `http://${configured || window.location.hostname}:${port}`;
+  }
 
-  async function copyWebhook(webhook, event) {
-    const url = webhookUrl(webhook.token);
+  const webhookUrl = (token) => `${urlBase(settings().webhook_port)}/hook/${token}`;
+  const mcpUrl = () => `${urlBase(settings().mcp_port)}/mcp/${settings().mcp_token}`;
+
+  async function copyText(text, label, input) {
     try {
-      await navigator.clipboard.writeText(url);
-      props.toast(`Copied ${webhook.name} URL`);
+      await navigator.clipboard.writeText(text);
+      props.toast(`Copied ${label}`);
     } catch {
-      const input = event.currentTarget
-        .closest(".webhook-item")
-        ?.querySelector("input");
       input?.select();
       props.toast("Press ⌘C / Ctrl+C to copy");
+    }
+  }
+
+  async function copyWebhook(webhook, event) {
+    const input = event.currentTarget
+      .closest(".webhook-item")
+      ?.querySelector("input");
+    await copyText(webhookUrl(webhook.token), `${webhook.name} URL`, input);
+  }
+
+  async function copyMcp(event) {
+    const input = event.currentTarget.closest(".url-box")?.querySelector("input");
+    await copyText(mcpUrl(), "MCP URL", input);
+  }
+
+  async function rotateMcp() {
+    if (
+      !confirm("Rotate the MCP token? The old MCP URL stops working immediately.")
+    ) {
+      return;
+    }
+    setRotatingMcp(true);
+    try {
+      await api.rotateMcpToken();
+      await reload();
+      props.toast("MCP token rotated");
+    } catch (err) {
+      props.toast(err?.message || "Token rotation failed");
+    } finally {
+      setRotatingMcp(false);
     }
   }
 
@@ -1105,6 +1130,40 @@ function SettingsView(props) {
                     </button>
                     <span class="note">Cleanup runs hourly; older events are deleted.</span>
                   </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h2>MCP server</h2>
+                </div>
+                <div class="card-body">
+                  <label class="field-label" for="mcpUrl">
+                    Streamable HTTP endpoint
+                  </label>
+                  <div class="url-box">
+                    <input
+                      class="control"
+                      id="mcpUrl"
+                      readonly
+                      value={mcpUrl()}
+                    />
+                    <button class="btn" type="button" onClick={copyMcp}>
+                      Copy
+                    </button>
+                    <button
+                      class="btn danger"
+                      type="button"
+                      disabled={rotatingMcp()}
+                      onClick={rotateMcp}
+                    >
+                      Rotate
+                    </button>
+                  </div>
+                  <p class="hint">
+                    Add as a remote MCP server URL. The token in the URL is the
+                    credential — keep it private.
+                  </p>
                 </div>
               </div>
             </div>

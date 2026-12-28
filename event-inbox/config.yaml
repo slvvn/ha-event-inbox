@@ -1,5 +1,5 @@
 name: Event Monitor
-version: "1.0.8"
+version: "1.0.9"
 slug: event_inbox
 description: Generic webhook event monitor with searchable history
 url: https://github.com/slvvn/ha-event-inbox
@@ -15,8 +15,10 @@ panel_icon: mdi:inbox-arrow-down
 panel_title: Event Monitor
 ports:
   8099/tcp: 8099
+  8100/tcp: 8100
 ports_description:
   8099/tcp: Webhook intake (POST /hook/<token>)
+  8100/tcp: MCP server (Streamable HTTP)
 options:
   retention_days: 90
   webhook_host: ""

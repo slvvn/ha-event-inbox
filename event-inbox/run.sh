@@ -25,6 +25,7 @@ export RETENTION_DAYS="${RETENTION_DAYS:-90}"
 export WEBHOOK_HOST="${WEBHOOK_HOST:-}"
 export UI_PORT="${UI_PORT:-8098}"
 export HOOK_PORT="${HOOK_PORT:-8099}"
+export MCP_PORT="${MCP_PORT:-8100}"
 
 cd /app
 exec python3 -m app.main

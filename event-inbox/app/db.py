@@ -15,6 +15,7 @@ from . import extract
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 DB_PATH = os.path.join(DATA_DIR, "events.db")
 LEGACY_TOKEN_PATH = os.path.join(DATA_DIR, "webhook_token")
+MCP_TOKEN_PATH = os.path.join(DATA_DIR, "mcp_token")
 OPTIONS_PATH = os.path.join(DATA_DIR, "options.json")
 
 DEFAULT_RETENTION_DAYS = 90
@@ -159,6 +160,45 @@ def init_db() -> None:
         conn.commit()
     finally:
         conn.close()
+    ensure_mcp_token()
+
+
+# --- MCP token -----------------------------------------------------------
+
+
+def _write_token_file(path: str, token: str) -> None:
+    ensure_data_dir()
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(token)
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def read_mcp_token() -> str:
+    try:
+        with open(MCP_TOKEN_PATH, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def ensure_mcp_token() -> str:
+    token = read_mcp_token()
+    if len(token) < 32:
+        token = new_token()
+        _write_token_file(MCP_TOKEN_PATH, token)
+    return token
+
+
+def rotate_mcp_token() -> str:
+    token = new_token()
+    _write_token_file(MCP_TOKEN_PATH, token)
+    return token
 
 
 # --- webhooks ------------------------------------------------------------
