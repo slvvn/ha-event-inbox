@@ -613,9 +613,16 @@ pre.code {
 }
 .webhook-item-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
+}
+.webhook-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--tag-color, var(--accent));
 }
 .webhook-name {
   font-size: 13.5px;

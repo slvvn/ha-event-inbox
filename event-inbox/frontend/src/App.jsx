@@ -1018,6 +1018,11 @@ function SettingsView(props) {
                         <div class="webhook-item">
                           <div class="webhook-item-head">
                             <div class="webhook-item-title">
+                              <span
+                                class="webhook-swatch"
+                                style={`--tag-color:${webhookColor(webhook.name, webhook.id)}`}
+                                aria-hidden="true"
+                              />
                               <span class="webhook-name">{webhook.name}</span>
                               <span class="webhook-count">
                                 {webhook.event_count}{" "}
