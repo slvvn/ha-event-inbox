@@ -849,7 +849,7 @@ input.control:focus {
   width: 336px;
   display: flex;
   align-items: stretch;
-  justify-content: center;
+  justify-content: flex-end;
   margin-left: auto;
 }
 .detail-title {
@@ -1404,7 +1404,7 @@ pre.code {
   .detail-head-chart {
     width: 100%;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-end;
     margin-left: 0;
   }
 }
