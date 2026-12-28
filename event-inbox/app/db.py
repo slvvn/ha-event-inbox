@@ -1,4 +1,4 @@
-"""SQLite storage, settings and token management for Event Inbox."""
+"""SQLite storage, settings and token management for Even Monitor."""
 
 from __future__ import annotations
 

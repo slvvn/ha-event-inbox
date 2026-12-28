@@ -1,4 +1,4 @@
-"""Event Inbox server: HA-ingress UI/API on :8098 and generic intake on :8099."""
+"""Even Monitor server: HA-ingress UI/API on :8098 and generic intake on :8099."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from . import db
 
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 INDEX_FILE = os.path.join(STATIC_DIR, "index.html")
@@ -38,8 +38,8 @@ log = logging.getLogger("event_inbox")
 
 # --- UI + internal API (ingress only) -------------------------------------
 
-ui_app = FastAPI(title="Event Inbox", docs_url=None, redoc_url=None, openapi_url=None)
-hook_app = FastAPI(title="Event Inbox Intake", docs_url=None, redoc_url=None, openapi_url=None)
+ui_app = FastAPI(title="Even Monitor", docs_url=None, redoc_url=None, openapi_url=None)
+hook_app = FastAPI(title="Even Monitor Intake", docs_url=None, redoc_url=None, openapi_url=None)
 
 assets_dir = os.path.join(STATIC_DIR, "assets")
 if os.path.isdir(assets_dir):
@@ -51,7 +51,7 @@ def _render_index(request: Request) -> HTMLResponse:
         with open(INDEX_FILE, encoding="utf-8") as fh:
             html = fh.read()
     except OSError:
-        return HTMLResponse("Event Inbox UI is not built.", status_code=503)
+        return HTMLResponse("Even Monitor UI is not built.", status_code=503)
 
     ingress = (request.headers.get("x-ingress-path") or "").strip().rstrip("/")
     base = f"{ingress}/" if ingress.startswith("/") else "/"
@@ -279,7 +279,7 @@ async def _serve() -> None:
     for task in tasks[2:]:
         task.cancel()
     await asyncio.gather(*tasks[2:], return_exceptions=True)
-    log.info("Event Inbox stopped")
+    log.info("Even Monitor stopped")
 
 
 def main() -> None:

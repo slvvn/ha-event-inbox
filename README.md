@@ -1,4 +1,4 @@
-# Event Inbox for Home Assistant
+# Even Monitor for Home Assistant
 
 Generic, local webhook inbox that lives in the Home Assistant sidebar. POST
 any payload (JSON or plain text) to a secret local URL and search/inspect the
@@ -6,7 +6,7 @@ history in a fast, Sentry-like UI.
 
 - **Intake:** `POST http://<HA-host>:8099/hook/<token>` — any content type up
   to 64 KB, no schema required
-- **UI:** HA ingress panel **Event Inbox** (authenticated by Home Assistant,
+- **UI:** HA ingress panel **Even Monitor** (authenticated by Home Assistant,
   UI port 8098 is not exposed on the LAN)
 - **Storage:** SQLite at `/data/events.db`, 90-day retention by default
 - **Stack:** SolidJS + Vite frontend, FastAPI + Uvicorn backend
@@ -15,14 +15,14 @@ history in a fast, Sentry-like UI.
 
 1. Home Assistant → **Settings → Apps → App store → ⋮ → Repositories**
 2. Add `https://github.com/slvvn/ha-event-inbox`
-3. Install **Event Inbox** and start it
-4. Open **Event Inbox** in the sidebar, go to **Settings**, copy the webhook
+3. Install **Even Monitor** and start it
+4. Open **Even Monitor** in the sidebar, go to **Settings**, copy the webhook
    URL and send a test event
 
 ## Use with UniFi Alarm Manager
 
 In the UniFi console create an Alarm Manager alarm and add a **Webhook**
-action with the Event Inbox URL (`http://<HA-host>:8099/hook/<token>`, POST).
+action with the Even Monitor URL (`http://<HA-host>:8099/hook/<token>`, POST).
 Existing Home Assistant alarm notifications can stay as a second action.
 
 The demo payloads work out of the box; UniFi alarms get a "Name — Device"

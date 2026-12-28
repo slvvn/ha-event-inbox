@@ -173,7 +173,7 @@ function App() {
               <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
             </svg>
           </span>
-          Event Inbox
+          Even Monitor
         </div>
         <nav class="tabs" aria-label="Primary">
           <a
@@ -1029,7 +1029,7 @@ function SettingsView(props) {
                   <h2>About</h2>
                 </div>
                 <div class="card-body note">
-                  <div style="margin-bottom:6px">Event Inbox {settings().version}</div>
+                  <div style="margin-bottom:6px">Even Monitor {settings().version}</div>
                   <div>
                     HA ingress panel · SQLite at <span class="kbd">/data/events.db</span>
                   </div>
