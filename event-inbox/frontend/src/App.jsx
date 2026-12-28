@@ -14,6 +14,7 @@ import {
   extractFields,
   flattenPayload,
   fmtBytes,
+  fmtBucketRange,
   fmtDate,
   fmtShortDate,
   highlightJson,
@@ -644,9 +645,39 @@ function EventsView(props) {
     debounceTimer = setTimeout(() => load(mySeq), delay);
   });
 
+  let panelEl;
+
+  function closeTrends(except) {
+    panelEl
+      ?.querySelectorAll(".trend-details[open]")
+      .forEach((el) => {
+        if (el !== except) el.open = false;
+      });
+  }
+
+  function onDocumentClick(event) {
+    const inside = event.target?.closest?.(".trend-details") || null;
+    closeTrends(inside);
+  }
+
+  function onDocumentKeyDown(event) {
+    if (event.key !== "Escape") return;
+    const open = panelEl?.querySelector(".trend-details[open]");
+    if (!open) return;
+    closeTrends(null);
+    open.querySelector(".trend-summary")?.focus();
+  }
+
+  onMount(() => {
+    document.addEventListener("click", onDocumentClick);
+    document.addEventListener("keydown", onDocumentKeyDown);
+  });
+
   onCleanup(() => {
     clearTimeout(debounceTimer);
     seq++;
+    document.removeEventListener("click", onDocumentClick);
+    document.removeEventListener("keydown", onDocumentKeyDown);
   });
 
   const items = () => data()?.items || [];
@@ -834,7 +865,12 @@ function EventsView(props) {
         </button>
       </div>
 
-      <div class="panel" classList={{ busy: loading() && !!data() }} aria-busy={loading()}>
+      <div
+        class="panel"
+        classList={{ busy: loading() && !!data() }}
+        aria-busy={loading()}
+        ref={panelEl}
+      >
         <div class="list-head group-head">
           <span>Event</span>
           <span>Trend</span>
@@ -975,6 +1011,15 @@ function EventsView(props) {
                             </div>
                             <div class="trend-popover-meta">
                               {group.event_count} total · peak {maxCount}
+                              <Show when={histogramWindow()}>
+                                {(win) => (
+                                  <span class="trend-popover-range">
+                                    {" "}
+                                    · {fmtShortDate(win().start)} –{" "}
+                                    {fmtShortDate(win().end)}
+                                  </span>
+                                )}
+                              </Show>
                             </div>
                             <ul class="trend-buckets">
                               <For each={nonZeroBuckets}>
@@ -984,7 +1029,7 @@ function EventsView(props) {
                                     <li>
                                       <span>
                                         {range
-                                          ? `${fmtShortDate(range.start)} – ${fmtShortDate(range.end)}`
+                                          ? fmtBucketRange(range.start, range.end)
                                           : `Bucket ${index + 1}`}
                                       </span>
                                       <b>{count}</b>
@@ -1020,6 +1065,12 @@ function EventsView(props) {
         <Show when={data()}>
           <span>
             Showing {items().length} of {total()} groups
+            <Show when={loading()}>
+              <span class="updating-label" role="status">
+                {" "}
+                · Updating…
+              </span>
+            </Show>
           </span>
         </Show>
         <Show when={totalPages() > 1}>
@@ -1272,27 +1323,48 @@ function EventDetail(props) {
       >
         <div class="detail-head">
           <h1 class="detail-title">{ev().summary}</h1>
-          <div class="detail-meta-line">
-            <span>Event #{ev().id}</span>
-            <Show when={ev().webhook_name}>
-              <span class="meta-sep" aria-hidden="true">·</span>
-              <span class="detail-webhook">
-                <span
-                  class="webhook-swatch"
-                  style={`--tag-color:${webhookColor(ev().webhook_name, ev().webhook_id)}`}
-                  aria-hidden="true"
-                />
-                {ev().webhook_name}
-              </span>
+          <div class="detail-meta">
+            <Show
+              when={
+                ev().webhook_name ||
+                (!groupLoading() && groupTotal() > 1 && groupIndex() >= 0)
+              }
+            >
+              <div class="detail-meta-primary">
+                <Show when={ev().webhook_name}>
+                  <span class="detail-webhook">
+                    <span
+                      class="webhook-swatch"
+                      style={`--tag-color:${webhookColor(ev().webhook_name, ev().webhook_id)}`}
+                      aria-hidden="true"
+                    />
+                    {ev().webhook_name}
+                  </span>
+                </Show>
+                <Show
+                  when={
+                    ev().webhook_name &&
+                    !groupLoading() &&
+                    groupTotal() > 1 &&
+                    groupIndex() >= 0
+                  }
+                >
+                  <span class="meta-sep" aria-hidden="true">·</span>
+                </Show>
+                <Show when={!groupLoading() && groupTotal() > 1 && groupIndex() >= 0}>
+                  <span class="detail-occurrence">
+                    Occurrence {groupIndex() + 1} of {groupTotal()}
+                  </span>
+                </Show>
+              </div>
             </Show>
-            <span class="meta-sep" aria-hidden="true">·</span>
-            <span>{ev().content_type || "—"}</span>
-            <Show when={!groupLoading() && groupTotal() > 1 && groupIndex() >= 0}>
+            <div class="detail-meta-line">
+              <span>Event #{ev().id}</span>
               <span class="meta-sep" aria-hidden="true">·</span>
-              <span>Occurrence {groupIndex() + 1} of {groupTotal()}</span>
-            </Show>
-            <span class="meta-sep" aria-hidden="true">·</span>
-            <span>{fmtDate(ev().received_at)}</span>
+              <span>{ev().content_type || "—"}</span>
+              <span class="meta-sep" aria-hidden="true">·</span>
+              <span>{fmtDate(ev().received_at)}</span>
+            </div>
           </div>
         </div>
 

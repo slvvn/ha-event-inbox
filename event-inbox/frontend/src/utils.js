@@ -1,14 +1,16 @@
+// Identity palette: cool hues + violet/pink/coral only, so webhook tags don't
+// read as success/warning/danger status badges.
 const WEBHOOK_COLORS = [
   "#03a9f4",
-  "#10b981",
-  "#f59e0b",
-  "#ef4444",
-  "#8b5cf6",
-  "#ec4899",
+  "#0ea5e9",
+  "#06b6d4",
   "#14b8a6",
-  "#f97316",
   "#6366f1",
-  "#84cc16",
+  "#8b5cf6",
+  "#a855f7",
+  "#d946ef",
+  "#ec4899",
+  "#f472b6",
 ];
 
 function hashString(value) {
@@ -42,6 +44,26 @@ export function fmtShortDate(value) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+export function fmtClock(value) {
+  if (value === null || value === undefined) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function fmtBucketRange(start, end) {
+  const a = new Date(start);
+  const b = new Date(end);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return "—";
+  if (a.toDateString() === b.toDateString()) {
+    return `${fmtClock(start)} – ${fmtClock(end)}`;
+  }
+  return `${fmtShortDate(start)} – ${fmtShortDate(end)}`;
 }
 
 export function buildEventHistogram(events, range, now = Date.now(), bucketCount = 24) {
