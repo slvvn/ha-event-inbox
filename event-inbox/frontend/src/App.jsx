@@ -973,51 +973,53 @@ function EventDetail(props) {
           </div>
 
           <aside class="detail-sidebar">
-            <div class="side-block">
-              <h2 class="side-title">Details</h2>
-              <dl class="meta-list">
-                <div class="meta-row">
-                  <dt>Event ID</dt>
-                  <dd>{ev().id}</dd>
-                </div>
-                <div class="meta-row">
-                  <dt>Webhook</dt>
-                  <dd>{ev().webhook_name || "—"}</dd>
-                </div>
-                <div class="meta-row">
-                  <dt>Received</dt>
-                  <dd>{fmtDate(ev().received_at)}</dd>
-                </div>
-                <div class="meta-row">
-                  <dt>Source</dt>
-                  <dd class="mono">{ev().source_ip || "—"}</dd>
-                </div>
-                <div class="meta-row">
-                  <dt>Type</dt>
-                  <dd>{ev().content_type || "—"}</dd>
-                </div>
-                <div class="meta-row">
-                  <dt>Size</dt>
-                  <dd>{fmtBytes(ev().size_bytes)}</dd>
-                </div>
-              </dl>
-            </div>
-
-            <Show when={fields().length > 0}>
+            <div class="card sidebar-card">
               <div class="side-block">
-                <h2 class="side-title">Fields</h2>
+                <h2 class="side-title">Details</h2>
                 <dl class="meta-list">
-                  <For each={fields()}>
-                    {([key, value]) => (
-                      <div class="meta-row">
-                        <dt>{key}</dt>
-                        <dd>{String(value)}</dd>
-                      </div>
-                    )}
-                  </For>
+                  <div class="meta-row">
+                    <dt>Event ID</dt>
+                    <dd>{ev().id}</dd>
+                  </div>
+                  <div class="meta-row">
+                    <dt>Webhook</dt>
+                    <dd>{ev().webhook_name || "—"}</dd>
+                  </div>
+                  <div class="meta-row">
+                    <dt>Received</dt>
+                    <dd>{fmtDate(ev().received_at)}</dd>
+                  </div>
+                  <div class="meta-row">
+                    <dt>Source</dt>
+                    <dd class="mono">{ev().source_ip || "—"}</dd>
+                  </div>
+                  <div class="meta-row">
+                    <dt>Type</dt>
+                    <dd>{ev().content_type || "—"}</dd>
+                  </div>
+                  <div class="meta-row">
+                    <dt>Size</dt>
+                    <dd>{fmtBytes(ev().size_bytes)}</dd>
+                  </div>
                 </dl>
               </div>
-            </Show>
+
+              <Show when={fields().length > 0}>
+                <div class="side-block">
+                  <h2 class="side-title">Fields</h2>
+                  <dl class="meta-list">
+                    <For each={fields()}>
+                      {([key, value]) => (
+                        <div class="meta-row">
+                          <dt>{key}</dt>
+                          <dd>{String(value)}</dd>
+                        </div>
+                      )}
+                    </For>
+                  </dl>
+                </div>
+              </Show>
+            </div>
           </aside>
         </div>
       </Show>
