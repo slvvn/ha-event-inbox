@@ -28,20 +28,6 @@ import {
 
 const RANGES = ["all", "1h", "1", "7", "30"];
 const DEFAULT_RANGE = "7";
-const RANGE_OPTIONS = [
-  { value: "1h", label: "Last hour", aliases: ["1h", "hour", "1 hour"] },
-  { value: "1", label: "Last 24 hours", aliases: ["1", "24h", "1d", "24 hours", "24"] },
-  { value: "7", label: "Last 7 days", aliases: ["7", "7d", "7 days", "week"] },
-  { value: "30", label: "Last 30 days", aliases: ["30", "30d", "30 days", "month"] },
-  { value: "all", label: "All time", aliases: ["all", "any", "all time"] },
-];
-const RANGE_LABELS = Object.fromEntries(
-  RANGE_OPTIONS.map((option) => [option.value, option.label])
-);
-
-function rangeLabel(value) {
-  return RANGE_LABELS[value] || RANGE_LABELS[DEFAULT_RANGE];
-}
 const BASE_PATH = (() => {
   try {
     const path = new URL(document.baseURI).pathname;
@@ -99,30 +85,6 @@ function parseWebhookFilter(text, allowAtEnd = false) {
   return { webhook, query: rest };
 }
 
-function parseRangeFilter(text, allowAtEnd = false) {
-  const trailing = allowAtEnd ? "(?=\\s|$)" : "(?=\\s)";
-  const re = new RegExp(`(?:^|\\s)range:(?:"([^"]+)"|(\\S+))${trailing}`, "i");
-  const match = text.match(re);
-  if (!match) return null;
-  const raw = (match[1] || match[2] || "").trim().toLowerCase();
-  if (!raw) return null;
-  const option = RANGE_OPTIONS.find(
-    (item) =>
-      item.value.toLowerCase() === raw ||
-      item.label.toLowerCase() === raw ||
-      item.aliases.includes(raw)
-  );
-  if (!option) return null;
-  const rest = (
-    text.slice(0, match.index) +
-    " " +
-    text.slice(match.index + match[0].length)
-  )
-    .replace(/\s+/g, " ")
-    .trim();
-  return { range: option.value, query: rest };
-}
-
 function buildSearchAutocomplete(value, webhookNames) {
   const match = value.match(/(?:^|\s)([^\s]*)$/);
   const fragment = match ? match[1] : "";
@@ -131,35 +93,21 @@ function buildSearchAutocomplete(value, webhookNames) {
   if (colon === -1) {
     const prefix = fragment.toLowerCase();
     const items = [
-      { kind: "key", key: "range", token: "range:", label: "range:", hint: "Time range" },
-      { kind: "key", key: "webhook", token: "webhook:", label: "webhook:", hint: "Webhook" },
+      {
+        kind: "key",
+        key: "webhook",
+        token: "webhook:",
+        label: "webhook:",
+        hint: "Webhook",
+      },
     ].filter((item) => item.key.startsWith(prefix));
     return { open: items.length > 0, items };
   }
   const key = fragment.slice(0, colon).toLowerCase();
-  if (key !== "range" && key !== "webhook") {
+  if (key !== "webhook") {
     return { open: false, items: [] };
   }
   const val = fragment.slice(colon + 1).toLowerCase();
-  if (key === "range") {
-    const items = RANGE_OPTIONS.filter(
-      (option) =>
-        !val ||
-        option.value.toLowerCase().startsWith(val) ||
-        option.label.toLowerCase().startsWith(val) ||
-        option.aliases.some((alias) => alias.startsWith(val))
-    ).map((option) => ({
-      kind: "value",
-      token: `range:${option.value}`,
-      label: `range:${option.value}`,
-      hint: option.label,
-    }));
-    return {
-      open: true,
-      items,
-      emptyText: "No matching range — try 1h, 7d, 30d, or all",
-    };
-  }
   const names = webhookNames || [];
   const items = names
     .filter((name) => !val || name.toLowerCase().includes(val))
@@ -875,12 +823,6 @@ function EventsView(props) {
     requestAnimationFrame(() => searchInput?.focus());
   }
 
-  function removeRange() {
-    props.setRange("all");
-    props.setPage(1);
-    requestAnimationFrame(() => searchInput?.focus());
-  }
-
   function clearSearch() {
     setInputValue("");
     props.setQuery("");
@@ -910,7 +852,6 @@ function EventsView(props) {
   function applyFilterTokens(value, allowAtEnd) {
     let next = value;
     let changed = false;
-    let selectedRange = null;
     let selectedWebhook = null;
     for (let i = 0; i < 100; i++) {
       const webhookParsed = parseWebhookFilter(next, allowAtEnd);
@@ -920,19 +861,10 @@ function EventsView(props) {
         changed = true;
         continue;
       }
-      const rangeParsed = parseRangeFilter(next, allowAtEnd);
-      if (rangeParsed) {
-        // Only one range filter can be selected; later tokens replace earlier ones.
-        selectedRange = rangeParsed.range;
-        next = rangeParsed.query;
-        changed = true;
-        continue;
-      }
       break;
     }
     if (changed) {
       if (selectedWebhook !== null) props.setWebhook(selectedWebhook);
-      if (selectedRange !== null) props.setRange(selectedRange);
       setInputValue(next);
       props.setQuery(next);
       props.setPage(1);
@@ -1037,15 +969,11 @@ function EventsView(props) {
       }
     } else if (
       event.key === "Backspace" &&
-      !event.currentTarget.value
+      !event.currentTarget.value &&
+      props.webhook()
     ) {
-      if (props.webhook()) {
-        event.preventDefault();
-        removeWebhook();
-      } else if (props.range() !== "all") {
-        event.preventDefault();
-        removeRange();
-      }
+      event.preventDefault();
+      removeWebhook();
     }
   }
 
@@ -1064,37 +992,6 @@ function EventsView(props) {
 
       <div class="toolbar">
         <div class="search" onClick={focusSearch}>
-          <Show when={props.range() !== "all"}>
-            <span
-              class="search-token"
-              title={`Range: ${rangeLabel(props.range())}`}
-            >
-              <span class="search-token-key">range:</span>
-              <span class="search-token-value">
-                {rangeLabel(props.range())}
-              </span>
-              <button
-                type="button"
-                class="search-token-remove"
-                aria-label={`Clear time range ${rangeLabel(props.range())}`}
-                onClick={removeRange}
-              >
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.2"
-                  stroke-linecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M18 6 6 18" />
-                  <path d="m6 6 12 12" />
-                </svg>
-              </button>
-            </span>
-          </Show>
           <Show when={props.webhook()}>
             <span class="search-token" title={`Webhook: ${props.webhook()}`}>
               <span class="search-token-key">webhook:</span>
@@ -1137,7 +1034,7 @@ function EventsView(props) {
             placeholder={
               props.webhook()
                 ? `Search in ${props.webhook()}…`
-                : "Search events or type range:, webhook:…"
+                : "Search events or type webhook:…"
             }
             autocomplete="off"
             spellcheck={false}
@@ -1226,6 +1123,21 @@ function EventsView(props) {
             </div>
           </Show>
         </div>
+        <select
+          class="control toolbar-range"
+          aria-label="Time range"
+          value={props.range()}
+          onChange={(event) => {
+            props.setRange(event.currentTarget.value);
+            props.setPage(1);
+          }}
+        >
+          <option value="all">All time</option>
+          <option value="1h">Last hour</option>
+          <option value="1">Last 24 hours</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
         <button
           class="btn"
           type="button"

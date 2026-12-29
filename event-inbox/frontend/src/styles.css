@@ -237,6 +237,10 @@ a:hover {
 .toolbar .btn {
   height: 42px;
 }
+.toolbar select.toolbar-range {
+  border-radius: 9px;
+  padding: 0 10px;
+}
 .search-token {
   flex: 0 1 auto;
   min-width: 0;
