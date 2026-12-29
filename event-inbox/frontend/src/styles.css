@@ -447,21 +447,6 @@ a:hover {
   line-height: 1.45;
   color: var(--muted);
 }
-.search-suggest-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: 4px;
-  padding: 8px 10px 5px;
-  border-top: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 12px;
-}
-.search-suggest-foot b {
-  color: var(--text);
-  font-weight: 650;
-  margin-right: 2px;
-}
 select.control,
 input.control {
   height: 36px;
@@ -1890,9 +1875,6 @@ pre.code {
   }
   .search-suggest-list {
     gap: 4px;
-  }
-  .search-suggest-foot {
-    display: none;
   }
 }
 

@@ -1450,7 +1450,7 @@ function EventsView(props) {
               type="button"
               class="search-clear"
               aria-label="Clear search text"
-              title="Clear text (Esc)"
+              title="Clear text"
               onClick={clearSearch}
             >
               <svg
@@ -1539,17 +1539,6 @@ function EventsView(props) {
                       </div>
                     )}
                   </For>
-                </div>
-                <div class="search-suggest-foot" aria-hidden="true">
-                  <span>
-                    <b>↑↓</b> navigate
-                  </span>
-                  <span>
-                    <b>↵</b> select
-                  </span>
-                  <span>
-                    <b>esc</b> close
-                  </span>
                 </div>
               </Show>
             </div>
