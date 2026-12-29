@@ -8,6 +8,7 @@ import {
   Show,
 } from "solid-js";
 import { api } from "./api";
+import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import {
   buildEventHistogram,
   detectHostTheme,
@@ -186,7 +187,6 @@ function App() {
   const [range, setRange] = createSignal(DEFAULT_RANGE);
   const [webhook, setWebhook] = createSignal("");
   const [page, setPage] = createSignal(1);
-  const [refresh, setRefresh] = createSignal(0);
 
   const [toastMsg, setToastMsg] = createSignal("");
   const [toastKind, setToastKind] = createSignal("info");
@@ -368,8 +368,6 @@ function App() {
             setWebhook={setWebhook}
             page={page}
             setPage={setPage}
-            refresh={refresh}
-            setRefresh={setRefresh}
             toast={toast}
             onLinkClick={handleLinkClick}
           />
@@ -676,16 +674,22 @@ function SettingsSkeleton() {
 }
 
 function EventsView(props) {
-  const [data, setData] = createSignal(null);
-  const [loading, setLoading] = createSignal(true);
   const [busy, setBusy] = createSignal(false);
   const [refreshing, setRefreshing] = createSignal(false);
-  const [error, setError] = createSignal("");
   const [webhookNames, setWebhookNames] = createSignal(null);
   const [inputValue, setInputValue] = createSignal(props.query());
   const [suggestOpen, setSuggestOpen] = createSignal(false);
   const [suggestIndex, setSuggestIndex] = createSignal(0);
+  const [debounced, setDebounced] = createSignal({
+    q: props.query().trim(),
+    range: props.range(),
+    webhook: props.webhook(),
+    page: props.page(),
+  });
   let suppressSuggest = false;
+  let debounceTimer;
+  let busyTimer;
+  let firstRun = true;
   const autocomplete = createMemo(() =>
     buildSearchAutocomplete(inputValue(), webhookNames())
   );
@@ -718,77 +722,74 @@ function EventsView(props) {
         ?.scrollIntoView({ block: "nearest" });
     });
   });
-  let debounceTimer;
-  let busyTimer;
-  let seq = 0;
-  let firstRun = true;
-  let skipNextFetch = false;
-  let announceRefresh = false;
-  let lastRefresh = 0;
-
-  async function load(mySeq) {
-    if (mySeq !== seq) return;
-    setError("");
-    setLoading(true);
-    clearTimeout(busyTimer);
-    if (data() && !busy()) {
-      busyTimer = setTimeout(() => {
-        if (mySeq === seq) setBusy(true);
-      }, 180);
-    }
-    try {
-      const res = await api.groups({
-        q: props.query().trim(),
-        range: props.range(),
-        webhook: props.webhook(),
-        page: props.page(),
-      });
-      if (mySeq !== seq) return;
-      setData(res);
-      if (res.page !== props.page()) {
-        skipNextFetch = true;
-        props.setPage(res.page);
-      }
-      if (announceRefresh) {
-        props.toast("Refreshed");
-        announceRefresh = false;
-      }
-    } catch (err) {
-      if (mySeq === seq) {
-        const message = err?.message || "Failed to load events";
-        setError(message);
-        props.toast(message, "error");
-        announceRefresh = false;
-      }
-    } finally {
-      if (mySeq === seq) {
-        clearTimeout(busyTimer);
-        setBusy(false);
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }
 
   createEffect(() => {
-    props.query();
-    props.range();
-    props.webhook();
-    props.page();
-    props.refresh();
-    if (skipNextFetch) {
-      skipNextFetch = false;
+    const next = {
+      q: props.query().trim(),
+      range: props.range(),
+      webhook: props.webhook(),
+      page: props.page(),
+    };
+    clearTimeout(debounceTimer);
+    if (firstRun) {
+      firstRun = false;
+      setDebounced(next);
       return;
     }
-    const currentRefresh = props.refresh();
-    if (currentRefresh === lastRefresh) announceRefresh = false;
-    else lastRefresh = currentRefresh;
-    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => setDebounced(next), 200);
+  });
+
+  const groupsQuery = createQuery(() => {
+    const params = debounced();
+    return {
+      queryKey: [
+        "groups",
+        params.q,
+        params.range,
+        params.webhook,
+        params.page,
+      ],
+      queryFn: () =>
+        api.groups({
+          q: params.q,
+          range: params.range,
+          webhook: params.webhook,
+          page: params.page,
+        }),
+      placeholderData: (previousData) => previousData,
+    };
+  });
+
+  const data = () => groupsQuery.data;
+  const loadError = () =>
+    !groupsQuery.data && groupsQuery.error
+      ? groupsQuery.error.message || "Failed to load events"
+      : "";
+  let lastError = "";
+  createEffect(() => {
+    const message = groupsQuery.error?.message || "";
+    if (message && message !== lastError) {
+      lastError = message;
+      props.toast(message, "error");
+    } else if (!message) {
+      lastError = "";
+    }
+  });
+  createEffect(() => {
+    const current = groupsQuery.data;
+    if (current && current.page !== props.page()) {
+      props.setPage(current.page);
+    }
+  });
+  createEffect(() => {
+    const fetching = groupsQuery.isFetching;
+    const hasData = !!groupsQuery.data;
     clearTimeout(busyTimer);
-    const mySeq = ++seq;
-    const delay = firstRun ? 0 : 200;
-    firstRun = false;
-    debounceTimer = setTimeout(() => load(mySeq), delay);
+    if (fetching && hasData) {
+      busyTimer = setTimeout(() => setBusy(true), 180);
+    } else {
+      setBusy(false);
+    }
   });
 
   let panelEl;
@@ -831,7 +832,6 @@ function EventsView(props) {
   onCleanup(() => {
     clearTimeout(debounceTimer);
     clearTimeout(busyTimer);
-    seq++;
     document.removeEventListener("click", onDocumentClick);
     document.removeEventListener("keydown", onDocumentKeyDown);
   });
@@ -897,9 +897,14 @@ function EventsView(props) {
   }
 
   function refreshEvents() {
-    announceRefresh = true;
+    if (refreshing()) return;
     setRefreshing(true);
-    props.setRefresh((n) => n + 1);
+    groupsQuery
+      .refetch()
+      .then((res) => {
+        if (!res.error) props.toast("Refreshed");
+      })
+      .finally(() => setRefreshing(false));
   }
 
   function applyFilterTokens(value, allowAtEnd) {
@@ -1242,7 +1247,7 @@ function EventsView(props) {
       <div
         class="panel"
         classList={{ busy: busy() }}
-        aria-busy={loading() || busy()}
+        aria-busy={groupsQuery.isFetching || busy()}
         ref={panelEl}
       >
         <div class="list-head group-head">
@@ -1253,11 +1258,11 @@ function EventsView(props) {
         </div>
 
         <Show
-          when={!error()}
+          when={!loadError()}
           fallback={
             <div class="empty error" role="alert">
               <strong>Couldn't load events</strong>
-              {error()}
+              {loadError()}
               <div class="empty-actions">
                 <button
                   class="btn sm"
@@ -1519,16 +1524,9 @@ function DistributionValues(props) {
 }
 
 function EventDetail(props) {
-  const [ev, setEv] = createSignal(null);
-  const [loading, setLoading] = createSignal(true);
-  const [error, setError] = createSignal("");
   const [raw, setRaw] = createSignal(false);
-  const [groupEvents, setGroupEvents] = createSignal([]);
-  const [groupTotal, setGroupTotal] = createSignal(0);
-  const [groupLoading, setGroupLoading] = createSignal(false);
-  let seq = 0;
 
-  async function loadGroupEvents(data, mySeq) {
+  async function loadGroupEvents(data) {
     const all = [];
     let total = 0;
     for (let page = 1; page <= 1000; page++) {
@@ -1539,59 +1537,61 @@ function EventDetail(props) {
         pageSize: 100,
         includeBody: true,
       });
-      if (mySeq !== seq) return;
       const items = res.items || [];
       all.push(...items);
       total = res.total ?? all.length;
       if (!items.length || all.length >= total) break;
     }
-    if (mySeq !== seq) return;
-    setGroupEvents(all.length ? all : [data]);
-    setGroupTotal(total || all.length);
+    return { items: all, total: total || all.length };
   }
 
-  async function load(id) {
-    const mySeq = ++seq;
-    setLoading(true);
-    setError("");
-    setEv(null);
-    setRaw(false);
-    setGroupEvents([]);
-    setGroupTotal(0);
-    setGroupLoading(true);
-    try {
-      const data = await api.event(id);
-      if (mySeq !== seq) return;
-      setEv(data);
-      document.title = `${data.summary} · Event Monitor`;
-      try {
-        await loadGroupEvents(data, mySeq);
-      } catch {
-        if (mySeq === seq) {
-          setGroupEvents([data]);
-          setGroupTotal(1);
-        }
-      } finally {
-        if (mySeq === seq) setGroupLoading(false);
-      }
-    } catch (err) {
-      if (mySeq === seq) {
-        setError(err?.message || "Failed to load event");
-        setGroupLoading(false);
-        document.title = "Event · Event Monitor";
-      }
-    } finally {
-      if (mySeq === seq) setLoading(false);
-    }
-  }
+  const eventQuery = createQuery(() => ({
+    queryKey: ["event", props.id],
+    queryFn: () => api.event(props.id),
+    enabled: props.id != null,
+  }));
 
-  createEffect(() => {
-    const id = props.id;
-    if (id != null) load(id);
+  const groupQuery = createQuery(() => {
+    const data = eventQuery.data;
+    return {
+      queryKey: [
+        "event-group",
+        data?.webhook_name || "",
+        data?.summary || "",
+      ],
+      queryFn: () => loadGroupEvents(data),
+      enabled: !!data,
+    };
   });
 
-  onCleanup(() => {
-    seq++;
+  createEffect(() => {
+    props.id;
+    setRaw(false);
+  });
+
+  const ev = () => eventQuery.data || null;
+  const loading = () => eventQuery.isPending;
+  const error = () => eventQuery.error?.message || "";
+  const groupEvents = () => {
+    const data = groupQuery.data;
+    if (data?.items?.length) return data.items;
+    return ev() ? [ev()] : [];
+  };
+  const groupTotal = () => {
+    const data = groupQuery.data;
+    if (data?.total) return data.total;
+    return ev() ? 1 : 0;
+  };
+  const groupLoading = () =>
+    eventQuery.isPending || (!!eventQuery.data && groupQuery.isPending);
+
+  createEffect(() => {
+    const data = eventQuery.data;
+    if (data) {
+      document.title = `${data.summary} · Event Monitor`;
+    } else if (eventQuery.isError) {
+      document.title = "Event · Event Monitor";
+    }
   });
 
   const groupIndex = createMemo(() =>
@@ -1791,7 +1791,7 @@ function EventDetail(props) {
                   <button
                     class="btn sm"
                     type="button"
-                    onClick={() => load(props.id)}
+                    onClick={() => eventQuery.refetch()}
                   >
                     <RefreshIcon /> Retry
                   </button>
@@ -2054,39 +2054,36 @@ function EventDetail(props) {
 }
 
 function SettingsView(props) {
-  const [settings, setSettings] = createSignal(null);
+  const queryClient = useQueryClient();
+  const settingsQuery = createQuery(() => ({
+    queryKey: ["settings"],
+    queryFn: () => api.settings(),
+  }));
+  const settings = () => settingsQuery.data || null;
+  const loading = () => settingsQuery.isPending;
+  const error = () => settingsQuery.error?.message || "";
   const [retention, setRetention] = createSignal("90");
-  const [loading, setLoading] = createSignal(true);
-  const [error, setError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
   const [creatingWebhook, setCreatingWebhook] = createSignal(false);
   const [busyWebhookId, setBusyWebhookId] = createSignal(null);
   const [newWebhookName, setNewWebhookName] = createSignal("");
   const [rotatingMcp, setRotatingMcp] = createSignal(false);
+  let retentionInitialized = false;
 
-  let reloadSeq = 0;
-
-  async function reload() {
-    const mySeq = ++reloadSeq;
-    const data = await api.settings();
-    if (mySeq === reloadSeq) setSettings(data);
-    return data;
-  }
-
-  async function load() {
-    setLoading(true);
-    setError("");
-    try {
-      const data = await reload();
+  createEffect(() => {
+    const data = settingsQuery.data;
+    if (data && !retentionInitialized) {
+      retentionInitialized = true;
       setRetention(String(data.retention_days));
-    } catch (err) {
-      setError(err?.message || "Failed to load settings");
-    } finally {
-      setLoading(false);
     }
-  }
+  });
 
-  onMount(load);
+  async function invalidateSettings() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["settings"] }),
+      queryClient.invalidateQueries({ queryKey: ["groups"] }),
+    ]);
+  }
 
   function urlBase(port) {
     const current = settings();
@@ -2130,7 +2127,7 @@ function SettingsView(props) {
     setRotatingMcp(true);
     try {
       await api.rotateMcpToken();
-      await reload();
+      await invalidateSettings();
       props.toast("MCP token rotated");
     } catch (err) {
       props.toast(err?.message || "Token rotation failed", "error");
@@ -2150,7 +2147,7 @@ function SettingsView(props) {
     try {
       const res = await api.createWebhook(name);
       setNewWebhookName("");
-      await reload();
+      await invalidateSettings();
       props.toast(`Webhook "${res.webhook.name}" created`);
     } catch (err) {
       props.toast(err?.message || "Couldn't create webhook", "error");
@@ -2170,7 +2167,7 @@ function SettingsView(props) {
     setBusyWebhookId(webhook.id);
     try {
       await api.rotateWebhook(webhook.id);
-      await reload();
+      await invalidateSettings();
       props.toast(`Rotated ${webhook.name} URL`);
     } catch (err) {
       props.toast(err?.message || "Token rotation failed", "error");
@@ -2184,7 +2181,7 @@ function SettingsView(props) {
     setBusyWebhookId(webhook.id);
     try {
       await api.deleteWebhook(webhook.id);
-      await reload();
+      await invalidateSettings();
       props.toast(`Webhook "${webhook.name}" deleted`);
     } catch (err) {
       props.toast(err?.message || "Couldn't delete webhook", "error");
@@ -2203,8 +2200,7 @@ function SettingsView(props) {
     try {
       const res = await api.saveSettings(value);
       setRetention(String(res.retention_days));
-      const fresh = await api.settings();
-      setSettings(fresh);
+      await invalidateSettings();
       props.toast(`Retention saved (${res.retention_days} days)`);
     } catch (err) {
       props.toast(err?.message || "Couldn't save retention", "error");
@@ -2229,7 +2225,11 @@ function SettingsView(props) {
               <strong>Couldn't load settings</strong>
               {error()}
               <div class="empty-actions">
-                <button class="btn sm" type="button" onClick={load}>
+                <button
+                  class="btn sm"
+                  type="button"
+                  onClick={() => settingsQuery.refetch()}
+                >
                   <RefreshIcon /> Retry
                 </button>
               </div>
