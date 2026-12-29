@@ -910,17 +910,20 @@ function EventsView(props) {
   function applyFilterTokens(value, allowAtEnd) {
     let next = value;
     let changed = false;
-    for (let i = 0; i < 4; i++) {
+    let selectedRange = null;
+    let selectedWebhook = null;
+    for (let i = 0; i < 100; i++) {
       const webhookParsed = parseWebhookFilter(next, allowAtEnd);
       if (webhookParsed) {
-        props.setWebhook(webhookParsed.webhook);
+        selectedWebhook = webhookParsed.webhook;
         next = webhookParsed.query;
         changed = true;
         continue;
       }
       const rangeParsed = parseRangeFilter(next, allowAtEnd);
       if (rangeParsed) {
-        props.setRange(rangeParsed.range);
+        // Only one range filter can be selected; later tokens replace earlier ones.
+        selectedRange = rangeParsed.range;
         next = rangeParsed.query;
         changed = true;
         continue;
@@ -928,6 +931,8 @@ function EventsView(props) {
       break;
     }
     if (changed) {
+      if (selectedWebhook !== null) props.setWebhook(selectedWebhook);
+      if (selectedRange !== null) props.setRange(selectedRange);
       setInputValue(next);
       props.setQuery(next);
       props.setPage(1);
@@ -1059,19 +1064,6 @@ function EventsView(props) {
 
       <div class="toolbar">
         <div class="search" onClick={focusSearch}>
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            aria-hidden="true"
-          >
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
           <Show when={props.range() !== "all"}>
             <span
               class="search-token"

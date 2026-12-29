@@ -178,7 +178,7 @@ a:hover {
   align-items: center;
   gap: 9px;
   height: 42px;
-  padding: 0 8px 0 13px;
+  padding: 0 8px 0 12px;
   background: var(--panel);
   border: 1px solid var(--control-border);
   border-radius: 9px;
@@ -186,12 +186,6 @@ a:hover {
   transition:
     border-color 0.15s ease,
     box-shadow 0.15s ease;
-}
-.search > svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--faint);
 }
 .search:focus-within {
   border-color: var(--accent-ink);
