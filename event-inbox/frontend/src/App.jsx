@@ -623,7 +623,6 @@ function SettingsSkeleton() {
 
 function EventsView(props) {
   const [busy, setBusy] = createSignal(false);
-  const [refreshing, setRefreshing] = createSignal(false);
   const [webhookNames, setWebhookNames] = createSignal(null);
   const [inputValue, setInputValue] = createSignal(props.query());
   const [suggestOpen, setSuggestOpen] = createSignal(false);
@@ -836,17 +835,6 @@ function EventsView(props) {
     props.setWebhook("");
     props.setRange(DEFAULT_RANGE);
     props.setPage(1);
-  }
-
-  function refreshEvents() {
-    if (refreshing()) return;
-    setRefreshing(true);
-    groupsQuery
-      .refetch()
-      .then((res) => {
-        if (!res.error) props.toast("Refreshed");
-      })
-      .finally(() => setRefreshing(false));
   }
 
   function applyFilterTokens(value, allowAtEnd) {
@@ -1138,14 +1126,6 @@ function EventsView(props) {
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
         </select>
-        <button
-          class="btn"
-          type="button"
-          disabled={refreshing()}
-          onClick={refreshEvents}
-        >
-          <RefreshIcon /> {refreshing() ? "Refreshing…" : "Refresh"}
-        </button>
       </div>
 
       <div
@@ -1171,7 +1151,7 @@ function EventsView(props) {
                 <button
                   class="btn sm"
                   type="button"
-                  onClick={refreshEvents}
+                  onClick={() => groupsQuery.refetch()}
                 >
                   <RefreshIcon /> Retry
                 </button>
