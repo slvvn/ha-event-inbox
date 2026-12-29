@@ -584,8 +584,11 @@ function SettingsSkeleton() {
 function EventsView(props) {
   const [data, setData] = createSignal(null);
   const [loading, setLoading] = createSignal(true);
+  const [busy, setBusy] = createSignal(false);
+  const [refreshing, setRefreshing] = createSignal(false);
   const [error, setError] = createSignal("");
   let debounceTimer;
+  let busyTimer;
   let seq = 0;
   let firstRun = true;
   let skipNextFetch = false;
@@ -595,6 +598,13 @@ function EventsView(props) {
   async function load(mySeq) {
     if (mySeq !== seq) return;
     setError("");
+    setLoading(true);
+    clearTimeout(busyTimer);
+    if (data() && !busy()) {
+      busyTimer = setTimeout(() => {
+        if (mySeq === seq) setBusy(true);
+      }, 180);
+    }
     try {
       const res = await api.groups({
         q: props.query().trim(),
@@ -620,7 +630,12 @@ function EventsView(props) {
         announceRefresh = false;
       }
     } finally {
-      if (mySeq === seq) setLoading(false);
+      if (mySeq === seq) {
+        clearTimeout(busyTimer);
+        setBusy(false);
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }
 
@@ -638,9 +653,9 @@ function EventsView(props) {
     if (currentRefresh === lastRefresh) announceRefresh = false;
     else lastRefresh = currentRefresh;
     clearTimeout(debounceTimer);
+    clearTimeout(busyTimer);
     const mySeq = ++seq;
-    setLoading(true);
-    const delay = firstRun ? 0 : 150;
+    const delay = firstRun ? 0 : 200;
     firstRun = false;
     debounceTimer = setTimeout(() => load(mySeq), delay);
   });
@@ -675,6 +690,7 @@ function EventsView(props) {
 
   onCleanup(() => {
     clearTimeout(debounceTimer);
+    clearTimeout(busyTimer);
     seq++;
     document.removeEventListener("click", onDocumentClick);
     document.removeEventListener("keydown", onDocumentKeyDown);
@@ -719,6 +735,12 @@ function EventsView(props) {
     requestAnimationFrame(() => searchInput?.focus());
   }
 
+  function clearSearch() {
+    props.setQuery("");
+    props.setPage(1);
+    requestAnimationFrame(() => searchInput?.focus());
+  }
+
   function clearFilters() {
     props.setQuery("");
     props.setWebhook("");
@@ -728,6 +750,7 @@ function EventsView(props) {
 
   function refreshEvents() {
     announceRefresh = true;
+    setRefreshing(true);
     props.setRefresh((n) => n + 1);
   }
 
@@ -752,6 +775,18 @@ function EventsView(props) {
   }
 
   function onSearchKeyDown(event) {
+    if (event.key === "Escape") {
+      if (props.query()) {
+        event.preventDefault();
+        clearSearch();
+        return;
+      }
+      if (props.webhook()) {
+        event.preventDefault();
+        removeWebhook();
+        return;
+      }
+    }
     if (event.key === "Enter") {
       const parsed = applyWebhookToken(event.currentTarget.value, true);
       if (parsed) {
@@ -842,6 +877,29 @@ function EventsView(props) {
             onInput={onSearchInput}
             onKeyDown={onSearchKeyDown}
           />
+          <Show when={props.query()}>
+            <button
+              type="button"
+              class="search-clear"
+              aria-label="Clear search"
+              title="Clear search (Esc)"
+              onClick={clearSearch}
+            >
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
+          </Show>
         </div>
         <select
           class="control"
@@ -858,17 +916,17 @@ function EventsView(props) {
         <button
           class="btn"
           type="button"
-          disabled={loading() && !!data()}
+          disabled={refreshing()}
           onClick={refreshEvents}
         >
-          <RefreshIcon /> {loading() && data() ? "Refreshing…" : "Refresh"}
+          <RefreshIcon /> {refreshing() ? "Refreshing…" : "Refresh"}
         </button>
       </div>
 
       <div
         class="panel"
-        classList={{ busy: loading() && !!data() }}
-        aria-busy={loading()}
+        classList={{ busy: busy() }}
+        aria-busy={loading() || busy()}
         ref={panelEl}
       >
         <div class="list-head group-head">
@@ -1065,7 +1123,7 @@ function EventsView(props) {
         <Show when={data()}>
           <span>
             Showing {items().length} of {total()} groups
-            <Show when={loading()}>
+            <Show when={busy()}>
               <span class="updating-label" role="status">
                 {" "}
                 · Updating…
