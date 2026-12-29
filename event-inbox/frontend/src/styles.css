@@ -217,6 +217,9 @@ a:hover {
 .search input::placeholder {
   color: var(--faint);
 }
+.search input {
+  text-overflow: ellipsis;
+}
 .search-clear {
   flex: none;
   width: 26px;
@@ -285,6 +288,42 @@ a:hover {
 .search-token-remove:focus-visible {
   outline: 2px solid var(--accent-ink);
   outline-offset: 1px;
+}
+.search-range-token {
+  position: relative;
+  flex: none;
+  padding-right: 5px;
+  gap: 4px;
+}
+.search-range-select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  outline: 0;
+  margin: 0;
+  padding: 0 13px 0 0;
+  height: 24px;
+  max-width: 96px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.search-range-select:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.search-range-chevron {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  opacity: 0.75;
 }
 select.control,
 input.control {

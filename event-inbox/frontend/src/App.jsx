@@ -836,6 +836,35 @@ function EventsView(props) {
             <circle cx="11" cy="11" r="7" />
             <path d="m20 20-3.5-3.5" />
           </svg>
+          <label class="search-token search-range-token" title="Time range">
+            <span class="search-token-key">range:</span>
+            <select
+              class="search-range-select"
+              aria-label="Time range"
+              value={props.range()}
+              onChange={onRangeChange}
+            >
+              <option value="all">All time</option>
+              <option value="1h">Last hour</option>
+              <option value="1">Last 24 hours</option>
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+            <svg
+              class="search-range-chevron"
+              width="10"
+              height="10"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </label>
           <Show when={props.webhook()}>
             <span class="search-token" title={`Webhook: ${props.webhook()}`}>
               <span class="search-token-key">webhook:</span>
@@ -901,18 +930,6 @@ function EventsView(props) {
             </button>
           </Show>
         </div>
-        <select
-          class="control"
-          aria-label="Time range"
-          value={props.range()}
-          onChange={onRangeChange}
-        >
-          <option value="all">All time</option>
-          <option value="1h">Last hour</option>
-          <option value="1">Last 24 hours</option>
-          <option value="7">Last 7 days</option>
-          <option value="30">Last 30 days</option>
-        </select>
         <button
           class="btn"
           type="button"
