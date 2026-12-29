@@ -141,6 +141,59 @@ def _migrate_summaries(conn: sqlite3.Connection) -> None:
     _set_setting(conn, "summary_rule_name_policy", "1")
 
 
+def _normalize_payload(parsed: Any, is_json: bool, body_text: str) -> dict[str, Any]:
+    if is_json and isinstance(parsed, dict):
+        raw_params = parsed.get("parameters")
+        merged: dict[str, Any] = {}
+        if isinstance(raw_params, dict):
+            for key, value in raw_params.items():
+                if key != "severity":
+                    merged[key] = value
+        elif raw_params is not None:
+            merged["parameters"] = raw_params
+        for key, value in parsed.items():
+            if key not in ("name", "message", "parameters", "severity"):
+                merged[key] = value
+        return {
+            "name": parsed.get("name", ""),
+            "message": parsed.get("message", ""),
+            "parameters": merged,
+        }
+    if is_json:
+        name = json.dumps(parsed, ensure_ascii=False)
+    else:
+        name = json.dumps(body_text, ensure_ascii=False)
+    return {"name": name, "message": "", "parameters": {}}
+
+
+def _migrate_payloads(conn: sqlite3.Connection) -> None:
+    """Normalize stored payloads to name/message/parameters once."""
+    if _get_setting(conn, "payload_rule_forward_v2") == "1":
+        return
+    rows = conn.execute(
+        "SELECT id, body_text, body_json FROM events"
+    ).fetchall()
+    for row in rows:
+        body_text = row["body_text"] or ""
+        body_json = row["body_json"]
+        if body_json is not None:
+            try:
+                parsed = json.loads(body_json)
+                is_json = True
+            except Exception:
+                is_json, parsed = extract.parse_json_text(body_text)
+        else:
+            is_json, parsed = extract.parse_json_text(body_text)
+        normalized = _normalize_payload(parsed, is_json, body_text)
+        encoded = json.dumps(normalized, ensure_ascii=False, separators=(",", ":"))
+        summary, subtitle = extract.build_summary(normalized, encoded, True)
+        conn.execute(
+            "UPDATE events SET body_text = ?, body_json = ?, summary = ?, subtitle = ? WHERE id = ?",
+            (encoded, encoded, summary, subtitle, row["id"]),
+        )
+    _set_setting(conn, "payload_rule_forward_v2", "1")
+
+
 def init_db() -> None:
     ensure_data_dir()
     conn = _connect()
@@ -187,6 +240,7 @@ def init_db() -> None:
         )
         _migrate_webhooks(conn)
         _migrate_summaries(conn)
+        _migrate_payloads(conn)
         conn.commit()
     finally:
         conn.close()
