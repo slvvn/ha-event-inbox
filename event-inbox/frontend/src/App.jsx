@@ -122,22 +122,26 @@ function parseRangeFilter(text, allowAtEnd = false) {
   return { range: option.value, query: rest };
 }
 
-function buildSearchSuggestions(value, webhookNames) {
+function buildSearchAutocomplete(value, webhookNames) {
   const match = value.match(/(?:^|\s)([^\s]*)$/);
   const fragment = match ? match[1] : "";
-  if (!fragment) return [];
+  if (!fragment) return { open: false, items: [] };
   const colon = fragment.indexOf(":");
   if (colon === -1) {
     const prefix = fragment.toLowerCase();
-    return [
+    const items = [
       { kind: "key", key: "range", token: "range:", label: "range:", hint: "Time range" },
       { kind: "key", key: "webhook", token: "webhook:", label: "webhook:", hint: "Webhook" },
     ].filter((item) => item.key.startsWith(prefix));
+    return { open: items.length > 0, items };
   }
   const key = fragment.slice(0, colon).toLowerCase();
+  if (key !== "range" && key !== "webhook") {
+    return { open: false, items: [] };
+  }
   const val = fragment.slice(colon + 1).toLowerCase();
   if (key === "range") {
-    return RANGE_OPTIONS.filter(
+    const items = RANGE_OPTIONS.filter(
       (option) =>
         !val ||
         option.value.toLowerCase().startsWith(val) ||
@@ -149,21 +153,29 @@ function buildSearchSuggestions(value, webhookNames) {
       label: `range:${option.value}`,
       hint: option.label,
     }));
+    return {
+      open: true,
+      items,
+      emptyText: "No matching range — try 1h, 7d, 30d, or all",
+    };
   }
-  if (key === "webhook") {
-    return (webhookNames || [])
-      .filter((name) => !val || name.toLowerCase().includes(val))
-      .map((name) => {
-        const quoted = /\s/.test(name) ? `"${name.replace(/"/g, "")}"` : name;
-        return {
-          kind: "value",
-          token: `webhook:${quoted}`,
-          label: `webhook:${name}`,
-          hint: "Webhook",
-        };
-      });
-  }
-  return [];
+  const names = webhookNames || [];
+  const items = names
+    .filter((name) => !val || name.toLowerCase().includes(val))
+    .map((name) => {
+      const quoted = /\s/.test(name) ? `"${name.replace(/"/g, "")}"` : name;
+      return {
+        kind: "value",
+        token: `webhook:${quoted}`,
+        label: `webhook:${name}`,
+        hint: "Webhook",
+      };
+    });
+  return {
+    open: true,
+    items,
+    emptyText: webhookNames ? "No matching webhooks" : "Loading webhooks…",
+  };
 }
 
 function App() {
@@ -669,18 +681,42 @@ function EventsView(props) {
   const [busy, setBusy] = createSignal(false);
   const [refreshing, setRefreshing] = createSignal(false);
   const [error, setError] = createSignal("");
-  const [webhookNames, setWebhookNames] = createSignal([]);
+  const [webhookNames, setWebhookNames] = createSignal(null);
+  const [inputValue, setInputValue] = createSignal(props.query());
   const [suggestOpen, setSuggestOpen] = createSignal(false);
   const [suggestIndex, setSuggestIndex] = createSignal(0);
   let suppressSuggest = false;
-  const suggestions = createMemo(() =>
-    buildSearchSuggestions(props.query(), webhookNames())
+  const autocomplete = createMemo(() =>
+    buildSearchAutocomplete(inputValue(), webhookNames())
   );
+  const suggestions = () => autocomplete().items;
+  const suggestVisible = () => suggestOpen() && autocomplete().open;
   const activeIndex = () =>
-    Math.max(0, Math.min(suggestIndex(), suggestions().length - 1));
+    Math.max(
+      0,
+      Math.min(suggestIndex(), Math.max(0, suggestions().length - 1))
+    );
   createEffect(() => {
-    suggestions();
+    autocomplete();
     if (!suppressSuggest) setSuggestIndex(0);
+  });
+  let lastSyncedQuery = props.query();
+  createEffect(() => {
+    const q = props.query();
+    if (q !== lastSyncedQuery) {
+      lastSyncedQuery = q;
+      setInputValue(q);
+    }
+  });
+  createEffect(() => {
+    if (!suggestVisible()) return;
+    suggestions();
+    const active = activeIndex();
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`search-suggest-${active}`)
+        ?.scrollIntoView({ block: "nearest" });
+    });
   });
   let debounceTimer;
   let busyTimer;
@@ -846,12 +882,14 @@ function EventsView(props) {
   }
 
   function clearSearch() {
+    setInputValue("");
     props.setQuery("");
     props.setPage(1);
     requestAnimationFrame(() => searchInput?.focus());
   }
 
   function clearFilters() {
+    setInputValue("");
     props.setQuery("");
     props.setWebhook("");
     props.setRange(DEFAULT_RANGE);
@@ -885,6 +923,7 @@ function EventsView(props) {
       break;
     }
     if (changed) {
+      setInputValue(next);
       props.setQuery(next);
       props.setPage(1);
       return next;
@@ -905,19 +944,18 @@ function EventsView(props) {
   function chooseSuggestion(item) {
     if (item.kind === "key") {
       suppressSuggest = true;
-      props.setQuery(replaceFragment(props.query(), item.token));
+      setInputValue(replaceFragment(inputValue(), item.token));
       suppressSuggest = false;
       setSuggestOpen(true);
       setSuggestIndex(0);
       requestAnimationFrame(() => searchInput?.focus());
       return;
     }
-    const next = replaceFragment(props.query(), item.token + " ");
+    const next = replaceFragment(inputValue(), item.token + " ");
     suppressSuggest = true;
     const remaining = applyFilterTokens(next, true);
     suppressSuggest = false;
     if (remaining !== null) {
-      props.setQuery(remaining);
       setSuggestOpen(false);
       setSuggestIndex(0);
       requestAnimationFrame(() => searchInput?.focus());
@@ -926,21 +964,23 @@ function EventsView(props) {
 
   function onSearchInput(event) {
     const value = event.currentTarget.value;
+    setInputValue(value);
+    setSuggestOpen(true);
+    const auto = buildSearchAutocomplete(value, webhookNames());
+    if (auto.open) return;
     const parsed = applyFilterTokens(value, false);
     if (parsed !== null) {
       event.currentTarget.value = parsed;
-      setSuggestOpen(true);
       return;
     }
     props.setQuery(value);
     props.setPage(1);
-    setSuggestOpen(true);
   }
 
   function onSearchKeyDown(event) {
-    if (suggestions().length > 0) {
+    if (suggestVisible()) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        if (suggestOpen()) {
+        if (suggestions().length > 0) {
           event.preventDefault();
           const delta = event.key === "ArrowDown" ? 1 : -1;
           const count = suggestions().length;
@@ -948,19 +988,19 @@ function EventsView(props) {
           return;
         }
       }
-      if (event.key === "Enter" && suggestOpen()) {
+      if (event.key === "Enter" && suggestions().length > 0) {
         event.preventDefault();
         chooseSuggestion(suggestions()[activeIndex()]);
         return;
       }
-      if (event.key === "Escape" && suggestOpen()) {
+      if (event.key === "Escape") {
         event.preventDefault();
         setSuggestOpen(false);
         return;
       }
     }
     if (event.key === "Escape") {
-      if (props.query()) {
+      if (inputValue()) {
         event.preventDefault();
         clearSearch();
         return;
@@ -976,6 +1016,13 @@ function EventsView(props) {
       if (parsed !== null) {
         event.preventDefault();
         event.currentTarget.value = parsed;
+        setSuggestOpen(false);
+      } else {
+        event.preventDefault();
+        if (inputValue() !== props.query()) {
+          props.setQuery(inputValue());
+          props.setPage(1);
+        }
         setSuggestOpen(false);
       }
     } else if (
@@ -1083,10 +1130,10 @@ function EventsView(props) {
             role="combobox"
             aria-label="Search events"
             aria-autocomplete="list"
-            aria-expanded={suggestOpen() && suggestions().length > 0}
+            aria-expanded={suggestVisible()}
             aria-controls="search-suggestions"
             aria-activedescendant={
-              suggestOpen() && suggestions().length > 0
+              suggestVisible() && suggestions().length > 0
                 ? `search-suggest-${activeIndex()}`
                 : undefined
             }
@@ -1097,15 +1144,25 @@ function EventsView(props) {
             }
             autocomplete="off"
             spellcheck={false}
-            value={props.query()}
+            value={inputValue()}
             onInput={onSearchInput}
             onKeyDown={onSearchKeyDown}
             onFocus={() => {
-              if (suggestions().length > 0) setSuggestOpen(true);
+              if (autocomplete().open) setSuggestOpen(true);
             }}
-            onBlur={() => setSuggestOpen(false)}
+            onBlur={() => {
+              setSuggestOpen(false);
+              const value = inputValue();
+              if (value !== props.query()) {
+                const parsed = applyFilterTokens(value, true);
+                if (parsed === null) {
+                  props.setQuery(value);
+                  props.setPage(1);
+                }
+              }
+            }}
           />
-          <Show when={props.query()}>
+          <Show when={inputValue()}>
             <button
               type="button"
               class="search-clear"
@@ -1128,25 +1185,47 @@ function EventsView(props) {
               </svg>
             </button>
           </Show>
-          <Show when={suggestOpen() && suggestions().length > 0}>
+          <Show when={suggestVisible()}>
             <div class="search-suggest" id="search-suggestions" role="listbox">
-              <For each={suggestions()}>
-                {(item, index) => (
-                  <div
-                    id={`search-suggest-${index()}`}
-                    role="option"
-                    aria-selected={index() === activeIndex()}
-                    class="search-suggest-item"
-                    classList={{ active: index() === activeIndex() }}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => setSuggestIndex(index())}
-                    onClick={() => chooseSuggestion(item)}
-                  >
-                    <span class="search-suggest-main">{item.label}</span>
-                    <span class="search-suggest-hint">{item.hint}</span>
+              <Show
+                when={suggestions().length > 0}
+                fallback={
+                  <div class="search-suggest-empty">
+                    {autocomplete().emptyText}
                   </div>
-                )}
-              </For>
+                }
+              >
+                <div class="search-suggest-list">
+                  <For each={suggestions()}>
+                    {(item, index) => (
+                      <div
+                        id={`search-suggest-${index()}`}
+                        role="option"
+                        aria-selected={index() === activeIndex()}
+                        class="search-suggest-item"
+                        classList={{ active: index() === activeIndex() }}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onMouseEnter={() => setSuggestIndex(index())}
+                        onClick={() => chooseSuggestion(item)}
+                      >
+                        <span class="search-suggest-main">{item.label}</span>
+                        <span class="search-suggest-hint">{item.hint}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+                <div class="search-suggest-foot" aria-hidden="true">
+                  <span>
+                    <b>↑↓</b> navigate
+                  </span>
+                  <span>
+                    <b>↵</b> select
+                  </span>
+                  <span>
+                    <b>esc</b> close
+                  </span>
+                </div>
+              </Show>
             </div>
           </Show>
         </div>
