@@ -194,6 +194,7 @@ a:hover {
   outline-offset: 1px;
 }
 .search input {
+  order: 2;
   border: 0;
   outline: 0;
   background: transparent;
@@ -213,6 +214,7 @@ a:hover {
   color: var(--faint);
 }
 .search-clear {
+  order: 3;
   flex: none;
   width: 26px;
   height: 26px;
@@ -233,6 +235,38 @@ a:hover {
   outline: 2px solid var(--accent-ink);
   outline-offset: 1px;
 }
+.search-reset {
+  order: 4;
+  flex: none;
+  height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.search-reset:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.search-reset:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 1px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 .toolbar select.control,
 .toolbar .btn {
   height: 42px;
@@ -242,16 +276,18 @@ a:hover {
   padding: 0 10px;
 }
 .search-token {
+  order: 1;
   flex: 0 1 auto;
   min-width: 0;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 1px;
   height: 28px;
-  padding: 0 2px 0 7px;
+  padding: 0 2px 0 3px;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: var(--panel-2);
+  color: var(--text);
   font-size: 12.5px;
   font-weight: 600;
   max-width: 240px;
@@ -259,11 +295,44 @@ a:hover {
 .search-token-key {
   color: var(--muted);
   font-weight: 500;
+  white-space: nowrap;
 }
 .search-token-value {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.search-pill-btn {
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.search-pill-btn:hover {
+  background: var(--panel);
+}
+.search-pill-btn:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 1px;
+}
+.search-pill-btn svg {
+  flex: none;
+  color: var(--muted);
+}
+.search-pill-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tag-color, var(--accent));
 }
 .search-token-remove {
   flex: none;
@@ -276,10 +345,11 @@ a:hover {
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: inherit;
+  color: var(--muted);
 }
 .search-token-remove:hover {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--text);
 }
 .search-token-remove:focus-visible {
   outline: 2px solid var(--accent-ink);
@@ -291,8 +361,10 @@ a:hover {
   left: 0;
   right: 0;
   z-index: 40;
+  display: flex;
+  flex-direction: column;
   padding: 4px;
-  max-height: 300px;
+  max-height: min(300px, 45vh);
   overflow: auto;
   background: var(--panel);
   border: 1px solid var(--control-border);
@@ -316,12 +388,9 @@ a:hover {
   gap: 2px;
 }
 .search-suggest-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  display: block;
   min-height: 36px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: 6px;
   cursor: pointer;
   font-size: 13px;
@@ -330,6 +399,27 @@ a:hover {
   transition:
     background-color 0.12s ease,
     box-shadow 0.12s ease;
+}
+.search-suggest-group {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.search-suggest-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.search-suggest-error {
+  margin-bottom: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 .search-suggest-item.active {
   background: var(--accent-soft);
@@ -1626,7 +1716,8 @@ pre.code {
   .search-suggest {
     animation: none;
   }
-  .search-suggest-item {
+  .search-suggest-item,
+  .search {
     transition: none;
   }
 }
@@ -1660,8 +1751,20 @@ pre.code {
   .toolbar .btn {
     flex: 1 1 auto;
   }
+  .search {
+    height: auto;
+    min-height: 42px;
+    flex-wrap: wrap;
+    padding: 4px 8px 4px 10px;
+    row-gap: 4px;
+  }
+  .search input {
+    flex: 1 1 140px;
+    min-width: 110px;
+    height: 32px;
+  }
   .search-token {
-    max-width: 55%;
+    max-width: 100%;
   }
   .list-head {
     display: none;
@@ -1755,13 +1858,25 @@ pre.code {
     height: 44px;
     padding-right: 46px;
   }
-  .search-token {
-    height: 36px;
-    max-width: 55%;
+  .search {
+    min-height: 52px;
+    padding: 4px 6px;
   }
-  .search-token-remove {
-    width: 36px;
+  .search input {
     height: 36px;
+    font-size: 16px;
+  }
+  .search-token {
+    height: 44px;
+    max-width: 100%;
+  }
+  .search-pill-btn {
+    height: 36px;
+  }
+  .search-token-remove,
+  .search-clear {
+    width: 44px;
+    height: 44px;
   }
   .webhook-tag {
     min-height: 36px;
@@ -1770,14 +1885,20 @@ pre.code {
   .trend-summary {
     min-height: 32px;
   }
-  .search-clear {
-    width: 36px;
-    height: 36px;
-  }
   .search-suggest-item {
     min-height: 44px;
   }
   .search-suggest-list {
     gap: 4px;
+  }
+  .search-suggest-foot {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .search-suggest-item.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

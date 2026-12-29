@@ -495,7 +495,6 @@ def _event_filters(
 
     query = (q or "").strip().lower()
     if query:
-        pattern = "%" + _escape_like(query) + "%"
         clause = (
             "(lower(e.summary) LIKE ? ESCAPE '\\' "
             "OR lower(coalesce(e.subtitle, '')) LIKE ? ESCAPE '\\' "
@@ -504,8 +503,9 @@ def _event_filters(
             "OR lower(coalesce(e.content_type, '')) LIKE ? ESCAPE '\\' "
             "OR lower(coalesce(w.name, '')) LIKE ? ESCAPE '\\')"
         )
-        where.append(clause)
-        params.extend([pattern] * 6)
+        for term in query.split():
+            where.append(clause)
+            params.extend(["%" + _escape_like(term) + "%"] * 6)
 
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
     return where_sql, params

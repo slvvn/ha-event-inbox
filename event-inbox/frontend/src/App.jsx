@@ -28,6 +28,29 @@ import {
 
 const RANGES = ["all", "1h", "1", "7", "30"];
 const DEFAULT_RANGE = "7";
+const RANGE_LABELS = {
+  all: "All time",
+  "1h": "Last hour",
+  "1": "Last 24 hours",
+  "7": "Last 7 days",
+  "30": "Last 30 days",
+};
+const RECENT_SEARCH_KEY = "event-monitor:recent-searches";
+
+function rangeLabel(value) {
+  return RANGE_LABELS[value] || value;
+}
+
+function loadRecentSearches() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RECENT_SEARCH_KEY) || "[]");
+    return Array.isArray(parsed)
+      ? parsed.filter((item) => typeof item === "string").slice(0, 5)
+      : [];
+  } catch {
+    return [];
+  }
+}
 const BASE_PATH = (() => {
   try {
     const path = new URL(document.baseURI).pathname;
@@ -85,46 +108,129 @@ function parseWebhookFilter(text, allowAtEnd = false) {
   return { webhook, query: rest };
 }
 
-function buildSearchAutocomplete(value, webhookNames) {
+function optionIdFor(kind, value) {
+  const slug = String(value || "all")
+    .replace(/[^a-z0-9]+/gi, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+  return `suggest-${kind}-${slug || "all"}`;
+}
+
+function webhookOptionHint(webhook, currentWebhook) {
+  if (currentWebhook && webhook.name === currentWebhook) return "✓ current";
+  if (Number.isFinite(webhook.count)) {
+    return `${webhook.count} ${webhook.count === 1 ? "event" : "events"}`;
+  }
+  return "Webhook";
+}
+
+function webhookPickerItems(webhookNames, currentWebhook) {
+  const items = [
+    {
+      kind: "webhook",
+      webhook: "",
+      label: "All webhooks",
+      hint: currentWebhook ? "clear filter" : "✓ current",
+      group: "Filter by webhook",
+      optionId: optionIdFor("webhook", "all"),
+    },
+  ];
+  for (const webhook of webhookNames || []) {
+    items.push({
+      kind: "webhook",
+      webhook: webhook.name,
+      label: webhook.name,
+      hint: webhookOptionHint(webhook, currentWebhook),
+      group: "Filter by webhook",
+      optionId: optionIdFor("webhook", webhook.name),
+    });
+  }
+  return items;
+}
+
+function sortWebhooksForQuery(webhookNames, query) {
+  const q = query.toLowerCase();
+  const score = (name) => {
+    const lower = name.toLowerCase();
+    if (lower === q) return 0;
+    if (lower.startsWith(q)) return 1;
+    return 2;
+  };
+  return (webhookNames || [])
+    .filter((webhook) => !q || webhook.name.toLowerCase().includes(q))
+    .sort(
+      (a, b) =>
+        score(a.name) - score(b.name) ||
+        (b.count || 0) - (a.count || 0) ||
+        a.name.localeCompare(b.name)
+    );
+}
+
+function buildSearchAutocomplete(
+  value,
+  webhookNames,
+  webhookState,
+  currentWebhook,
+  recentSearches
+) {
+  if (!value.trim()) {
+    const items = [];
+    if (webhookState === "ready") {
+      items.push(...webhookPickerItems(webhookNames, currentWebhook));
+    }
+    for (const query of recentSearches || []) {
+      items.push({
+        kind: "recent",
+        query,
+        label: query,
+        hint: "Recent",
+        group: "Recent searches",
+        optionId: optionIdFor("recent", query),
+      });
+    }
+    let emptyText = "";
+    if (webhookState === "error") {
+      emptyText = "Couldn't load webhooks — type webhook:name and press Enter";
+    } else if (webhookState === "loading" && items.length === 0) {
+      emptyText = "Loading webhooks…";
+    }
+    return { open: true, items, emptyText };
+  }
   const match = value.match(/(?:^|\s)([^\s]*)$/);
   const fragment = match ? match[1] : "";
-  if (!fragment) return { open: false, items: [] };
-  const colon = fragment.indexOf(":");
-  if (colon === -1) {
-    const prefix = fragment.toLowerCase();
-    const items = [
-      {
-        kind: "key",
-        key: "webhook",
-        token: "webhook:",
-        label: "webhook:",
-        hint: "Webhook",
-      },
-    ].filter((item) => item.key.startsWith(prefix));
-    return { open: items.length > 0, items };
+  if (!fragment || !fragment.includes(":")) {
+    return { open: false, items: [] };
   }
+  const colon = fragment.indexOf(":");
   const key = fragment.slice(0, colon).toLowerCase();
   if (key !== "webhook") {
     return { open: false, items: [] };
   }
-  const val = fragment.slice(colon + 1).toLowerCase();
-  const names = webhookNames || [];
-  const items = names
-    .filter((name) => !val || name.toLowerCase().includes(val))
-    .map((name) => {
-      const quoted = /\s/.test(name) ? `"${name.replace(/"/g, "")}"` : name;
-      return {
-        kind: "value",
-        token: `webhook:${quoted}`,
-        label: `webhook:${name}`,
-        hint: "Webhook",
-      };
-    });
-  return {
-    open: true,
-    items,
-    emptyText: webhookNames ? "No matching webhooks" : "Loading webhooks…",
-  };
+  const val = fragment.slice(colon + 1);
+  const list =
+    webhookState === "ready"
+      ? sortWebhooksForQuery(webhookNames, val)
+      : [];
+  const items = list.map((webhook) => ({
+    kind: "webhook",
+    webhook: webhook.name,
+    label: `webhook:${webhook.name}`,
+    hint: webhookOptionHint(webhook, currentWebhook),
+    group: "Webhooks",
+    optionId: optionIdFor("webhook", webhook.name),
+  }));
+  let emptyText = "";
+  if (webhookState === "loading") {
+    emptyText = "Loading webhooks…";
+  } else if (webhookState === "error") {
+    emptyText =
+      "Couldn't load webhooks — press Enter to use the typed webhook name";
+  } else if (!items.length) {
+    emptyText = val
+      ? `No webhooks matching "${val}"`
+      : "No webhooks configured";
+  }
+  return { open: true, items, emptyText };
 }
 
 function App() {
@@ -624,34 +730,74 @@ function SettingsSkeleton() {
 function EventsView(props) {
   const [busy, setBusy] = createSignal(false);
   const [webhookNames, setWebhookNames] = createSignal(null);
+  const [webhookState, setWebhookState] = createSignal("loading");
+  const [recentSearches, setRecentSearches] = createSignal(loadRecentSearches());
   const [inputValue, setInputValue] = createSignal(props.query());
   const [suggestOpen, setSuggestOpen] = createSignal(false);
-  const [suggestIndex, setSuggestIndex] = createSignal(0);
+  const [suggestIndex, setSuggestIndex] = createSignal(-1);
+  const [pickerOpen, setPickerOpen] = createSignal(false);
+  const [tokenError, setTokenError] = createSignal("");
+  const [announcement, setAnnouncement] = createSignal("");
   const [debounced, setDebounced] = createSignal({
     q: props.query().trim(),
     range: props.range(),
     webhook: props.webhook(),
     page: props.page(),
   });
-  let suppressSuggest = false;
   let debounceTimer;
   let busyTimer;
   let firstRun = true;
-  const autocomplete = createMemo(() =>
-    buildSearchAutocomplete(inputValue(), webhookNames())
+  let flushNext = false;
+  let suppressFocusMenu = false;
+  let pointerDownInsideAt = 0;
+  let searchEl;
+  const inputAuto = createMemo(() =>
+    buildSearchAutocomplete(
+      inputValue(),
+      webhookNames(),
+      webhookState(),
+      props.webhook(),
+      recentSearches()
+    )
   );
-  const suggestions = () => autocomplete().items;
-  const suggestVisible = () => suggestOpen() && autocomplete().open;
-  const activeIndex = () =>
-    Math.max(
-      0,
-      Math.min(suggestIndex(), Math.max(0, suggestions().length - 1))
-    );
+  const pickerAuto = createMemo(() => {
+    const state = webhookState();
+    return {
+      items:
+        state === "ready"
+          ? webhookPickerItems(webhookNames(), props.webhook())
+          : [],
+      emptyText:
+        state === "error"
+          ? "Couldn't load webhooks — type webhook:name and press Enter"
+          : state === "ready"
+            ? "No webhooks configured"
+            : "Loading webhooks…",
+    };
+  });
+  const suggestions = () =>
+    pickerOpen() ? pickerAuto().items : inputAuto().items;
+  const menuOpen = () =>
+    pickerOpen() || (suggestOpen() && (inputAuto().open || !!tokenError()));
+  const menuEmptyText = () =>
+    pickerOpen() ? pickerAuto().emptyText : inputAuto().emptyText || "";
+  const activeIndex = () => {
+    const index = suggestIndex();
+    return index >= 0 && index < suggestions().length ? index : -1;
+  };
+  const currentWebhookMeta = () =>
+    (webhookNames() || []).find((webhook) => webhook.name === props.webhook()) ||
+    null;
   createEffect(() => {
-    autocomplete();
-    if (!suppressSuggest) setSuggestIndex(0);
+    menuOpen();
+    suggestions();
+    setSuggestIndex(-1);
   });
   let lastSyncedQuery = props.query();
+  function setCommittedQuery(value) {
+    lastSyncedQuery = value;
+    props.setQuery(value);
+  }
   createEffect(() => {
     const q = props.query();
     if (q !== lastSyncedQuery) {
@@ -660,13 +806,16 @@ function EventsView(props) {
     }
   });
   createEffect(() => {
-    if (!suggestVisible()) return;
-    suggestions();
+    if (!menuOpen()) return;
     const active = activeIndex();
+    if (active < 0) return;
+    const item = suggestions()[active];
     requestAnimationFrame(() => {
-      document
-        .getElementById(`search-suggest-${active}`)
-        ?.scrollIntoView({ block: "nearest" });
+      if (item?.optionId) {
+        document
+          .getElementById(item.optionId)
+          ?.scrollIntoView({ block: "nearest" });
+      }
     });
   });
 
@@ -678,7 +827,8 @@ function EventsView(props) {
       page: props.page(),
     };
     clearTimeout(debounceTimer);
-    if (firstRun) {
+    if (firstRun || flushNext) {
+      flushNext = false;
       firstRun = false;
       setDebounced(next);
       return;
@@ -739,7 +889,47 @@ function EventsView(props) {
     }
   });
 
+  createEffect(() => {
+    const current = data();
+    if (!current || groupsQuery.isFetching) return;
+    const query = debounced();
+    const count = current.items?.length || 0;
+    const total = current.total ?? count;
+    const parts = [];
+    if (query.q) parts.push(`"${query.q}"`);
+    if (query.webhook) parts.push(`webhook ${query.webhook}`);
+    parts.push(rangeLabel(query.range));
+    const context = parts.join(" · ");
+    setAnnouncement(
+      count === 0
+        ? `No matching events for ${context}`
+        : `Showing ${count} of ${total} groups for ${context}`
+    );
+  });
+
   let panelEl;
+
+  function loadWebhooks() {
+    setWebhookState("loading");
+    api.webhooks()
+      .then((res) => {
+        const list = (res?.webhooks || [])
+          .map((webhook) => ({
+            id: webhook.id,
+            name: webhook.name,
+            count: Number.isFinite(webhook.event_count)
+              ? webhook.event_count
+              : 0,
+          }))
+          .filter((webhook) => webhook.name);
+        setWebhookNames(list);
+        setWebhookState("ready");
+      })
+      .catch(() => {
+        setWebhookNames(null);
+        setWebhookState("error");
+      });
+  }
 
   function closeTrends(except) {
     panelEl
@@ -755,25 +945,24 @@ function EventsView(props) {
   }
 
   function onDocumentKeyDown(event) {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.target?.closest?.(".search")) return;
     const open = panelEl?.querySelector(".trend-details[open]");
     if (!open) return;
     closeTrends(null);
     open.querySelector(".trend-summary")?.focus();
   }
 
+  function onDocumentPointerDown(event) {
+    if (event.target?.closest?.(".search")) return;
+    commitOnLeave();
+  }
+
   onMount(() => {
-    api.webhooks()
-      .then((res) => {
-        setWebhookNames(
-          (res?.webhooks || [])
-            .map((webhook) => webhook.name)
-            .filter(Boolean)
-        );
-      })
-      .catch(() => {});
+    loadWebhooks();
     document.addEventListener("click", onDocumentClick);
     document.addEventListener("keydown", onDocumentKeyDown);
+    document.addEventListener("pointerdown", onDocumentPointerDown);
   });
 
   onCleanup(() => {
@@ -781,6 +970,7 @@ function EventsView(props) {
     clearTimeout(busyTimer);
     document.removeEventListener("click", onDocumentClick);
     document.removeEventListener("keydown", onDocumentKeyDown);
+    document.removeEventListener("pointerdown", onDocumentPointerDown);
   });
 
   const items = () => data()?.items || [];
@@ -806,8 +996,15 @@ function EventsView(props) {
     };
   }
 
-  const hasFilters = () =>
-    !!(props.query().trim() || props.webhook() || props.range() !== DEFAULT_RANGE);
+  const hasTextOrWebhook = () =>
+    !!(props.query().trim() || props.webhook());
+
+  const emptyDescription = () => {
+    const parts = [];
+    if (props.query().trim()) parts.push(`"${props.query().trim()}"`);
+    if (props.webhook()) parts.push(`in ${props.webhook()}`);
+    return parts.join(" ");
+  };
 
   let searchInput;
 
@@ -816,49 +1013,116 @@ function EventsView(props) {
     props.setPage(1);
   }
 
+  function focusInput() {
+    suppressFocusMenu = true;
+    searchInput?.focus();
+    suppressFocusMenu = false;
+  }
+
+  function rememberSearch(text) {
+    const q = text.trim();
+    if (!q) return;
+    setRecentSearches((prev) => {
+      const next = [q, ...prev.filter((item) => item !== q)].slice(0, 5);
+      try {
+        localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));
+      } catch {
+        // Storage unavailable.
+      }
+      return next;
+    });
+  }
+
+  function closeMenus() {
+    setSuggestOpen(false);
+    setPickerOpen(false);
+  }
+
   function removeWebhook() {
     props.setWebhook("");
     props.setPage(1);
-    requestAnimationFrame(() => searchInput?.focus());
+    setTokenError("");
+    closeMenus();
+    focusInput();
   }
 
   function clearSearch() {
+    flushNext = true;
     setInputValue("");
-    props.setQuery("");
+    setCommittedQuery("");
     props.setPage(1);
-    requestAnimationFrame(() => searchInput?.focus());
+    setTokenError("");
+    closeMenus();
+    focusInput();
   }
 
   function clearFilters() {
+    flushNext = true;
     setInputValue("");
-    props.setQuery("");
+    setCommittedQuery("");
     props.setWebhook("");
     props.setRange(DEFAULT_RANGE);
     props.setPage(1);
+    setTokenError("");
+    closeMenus();
+    focusInput();
+  }
+
+  function showAllTime() {
+    flushNext = true;
+    props.setRange("all");
+    props.setPage(1);
+  }
+
+  function resolveWebhookName(raw) {
+    const value = String(raw || "").trim();
+    if (!value) return null;
+    if (webhookState() !== "ready") return value;
+    const list = webhookNames() || [];
+    const lower = value.toLowerCase();
+    const exact = list.find((webhook) => webhook.name.toLowerCase() === lower);
+    if (exact) return exact.name;
+    const matches = list.filter((webhook) =>
+      webhook.name.toLowerCase().startsWith(lower)
+    );
+    return matches.length === 1 ? matches[0].name : null;
+  }
+
+  function hasDanglingWebhook(value) {
+    return /(?:^|\s)webhook:\s*$/i.test(value);
   }
 
   function applyFilterTokens(value, allowAtEnd) {
     let next = value;
     let changed = false;
     let selectedWebhook = null;
+    let error = "";
     for (let i = 0; i < 100; i++) {
-      const webhookParsed = parseWebhookFilter(next, allowAtEnd);
-      if (webhookParsed) {
-        selectedWebhook = webhookParsed.webhook;
-        next = webhookParsed.query;
-        changed = true;
-        continue;
+      const parsed = parseWebhookFilter(next, allowAtEnd);
+      if (!parsed) break;
+      const resolved = resolveWebhookName(parsed.webhook);
+      if (!resolved) {
+        error = `No webhook named "${parsed.webhook}"`;
+        break;
       }
-      break;
+      selectedWebhook = resolved;
+      next = parsed.query;
+      changed = true;
     }
+    if (error) {
+      setTokenError(error);
+      return { ok: false, changed: false, query: value };
+    }
+    setTokenError("");
     if (changed) {
       if (selectedWebhook !== null) props.setWebhook(selectedWebhook);
+      flushNext = true;
       setInputValue(next);
-      props.setQuery(next);
+      setCommittedQuery(next);
       props.setPage(1);
-      return next;
+      return { ok: true, changed: true, query: next };
     }
-    return null;
+    return { ok: true, changed: false, query: value };
   }
 
   function currentFragment(value) {
@@ -871,54 +1135,155 @@ function EventsView(props) {
     return value.slice(0, value.length - fragment.length) + replacement;
   }
 
-  function chooseSuggestion(item) {
-    if (item.kind === "key") {
-      suppressSuggest = true;
-      setInputValue(replaceFragment(inputValue(), item.token));
-      suppressSuggest = false;
-      setSuggestOpen(true);
-      setSuggestIndex(0);
-      requestAnimationFrame(() => searchInput?.focus());
+  function commitFreeText(text) {
+    flushNext = true;
+    setInputValue(text);
+    setCommittedQuery(text.trim());
+    props.setPage(1);
+    if (text.trim()) rememberSearch(text.trim());
+  }
+
+  function commitValue(text) {
+    const parsed = applyFilterTokens(text, true);
+    if (!parsed.ok) return false;
+    if (parsed.changed) return true;
+    if (hasDanglingWebhook(text)) {
+      setTokenError('Choose a webhook after "webhook:"');
+      return false;
+    }
+    commitFreeText(text);
+    return true;
+  }
+
+  function commitOnLeave() {
+    if (pickerOpen()) {
+      closeMenus();
       return;
     }
-    const next = replaceFragment(inputValue(), item.token + " ");
-    suppressSuggest = true;
-    const remaining = applyFilterTokens(next, true);
-    suppressSuggest = false;
-    if (remaining !== null) {
-      setSuggestOpen(false);
-      setSuggestIndex(0);
-      requestAnimationFrame(() => searchInput?.focus());
+    const value = inputValue();
+    if (value !== props.query()) {
+      const parsed = applyFilterTokens(value, true);
+      if (parsed.ok && parsed.changed) {
+        // Applied a completed token.
+      } else if (parsed.ok && !hasDanglingWebhook(value)) {
+        commitFreeText(value);
+      } else {
+        setInputValue(props.query());
+        setTokenError("");
+      }
+    }
+    closeMenus();
+    setTokenError("");
+  }
+
+  function onSearchFocus() {
+    if (suppressFocusMenu) {
+      suppressFocusMenu = false;
+      return;
+    }
+    if (pickerOpen()) return;
+    if (webhookState() === "error") loadWebhooks();
+    setSuggestIndex(-1);
+    setSuggestOpen(true);
+  }
+
+  function onSearchFocusOut(event) {
+    if (Date.now() - pointerDownInsideAt < 250) return;
+    if (searchEl && event.relatedTarget && searchEl.contains(event.relatedTarget)) {
+      return;
+    }
+    setTimeout(() => {
+      if (searchEl?.contains(document.activeElement)) return;
+      if (Date.now() - pointerDownInsideAt < 250) return;
+      commitOnLeave();
+    }, 0);
+  }
+
+  function openWebhookPicker() {
+    if (webhookState() === "error") loadWebhooks();
+    setPickerOpen(true);
+    setSuggestOpen(true);
+    setSuggestIndex(-1);
+    setTokenError("");
+    focusInput();
+  }
+
+  function chooseSuggestion(item) {
+    if (item.kind === "recent") {
+      commitFreeText(item.query);
+      closeMenus();
+      focusInput();
+      return;
+    }
+    if (item.kind === "webhook") {
+      setTokenError("");
+      const wasPicker = pickerOpen();
+      flushNext = true;
+      if (!item.webhook) {
+        props.setWebhook("");
+        props.setPage(1);
+      } else if (wasPicker || !inputValue().trim()) {
+        props.setWebhook(item.webhook);
+        props.setPage(1);
+      } else {
+        const quoted = /\s/.test(item.webhook)
+          ? `"${item.webhook.replace(/"/g, "")}"`
+          : item.webhook;
+        const next = replaceFragment(inputValue(), `webhook:${quoted} `);
+        const parsed = applyFilterTokens(next, true);
+        if (!parsed.ok || !parsed.changed) return;
+      }
+      closeMenus();
+      setSuggestIndex(-1);
+      focusInput();
     }
   }
 
   function onSearchInput(event) {
     const value = event.currentTarget.value;
+    setPickerOpen(false);
+    setTokenError("");
     setInputValue(value);
     setSuggestOpen(true);
-    const auto = buildSearchAutocomplete(value, webhookNames());
-    if (auto.open) return;
     const parsed = applyFilterTokens(value, false);
-    if (parsed !== null) {
-      event.currentTarget.value = parsed;
+    if (!parsed.ok) return;
+    if (parsed.changed) {
+      event.currentTarget.value = parsed.query;
+      closeMenus();
       return;
     }
-    props.setQuery(value);
+    if (inputAuto().open) {
+      const fragment = currentFragment(value);
+      const base = value.slice(0, value.length - fragment.length).trim();
+      setCommittedQuery(base);
+      props.setPage(1);
+      return;
+    }
+    setCommittedQuery(value);
     props.setPage(1);
   }
 
   function onSearchKeyDown(event) {
-    if (suggestVisible()) {
+    const menuIsOpen = menuOpen();
+    if (menuIsOpen) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (suggestions().length > 0) {
           event.preventDefault();
           const delta = event.key === "ArrowDown" ? 1 : -1;
           const count = suggestions().length;
-          setSuggestIndex((activeIndex() + delta + count) % count);
+          const current = activeIndex();
+          const nextIndex =
+            current < 0
+              ? event.key === "ArrowDown"
+                ? 0
+                : count - 1
+              : (current + delta + count) % count;
+          setSuggestOpen(true);
+          setSuggestIndex(nextIndex);
           return;
         }
       }
-      if (event.key === "Enter" && suggestions().length > 0) {
+      if (event.key === "Tab" && activeIndex() >= 0) {
         event.preventDefault();
         chooseSuggestion(suggestions()[activeIndex()]);
         return;
@@ -926,6 +1291,7 @@ function EventsView(props) {
       if (event.key === "Escape") {
         event.preventDefault();
         setSuggestOpen(false);
+        setPickerOpen(false);
         return;
       }
     }
@@ -942,20 +1308,21 @@ function EventsView(props) {
       }
     }
     if (event.key === "Enter") {
-      const parsed = applyFilterTokens(event.currentTarget.value, true);
-      if (parsed !== null) {
-        event.preventDefault();
-        event.currentTarget.value = parsed;
-        setSuggestOpen(false);
-      } else {
-        event.preventDefault();
-        if (inputValue() !== props.query()) {
-          props.setQuery(inputValue());
-          props.setPage(1);
-        }
-        setSuggestOpen(false);
+      event.preventDefault();
+      if (menuIsOpen && activeIndex() >= 0) {
+        chooseSuggestion(suggestions()[activeIndex()]);
+        return;
       }
-    } else if (
+      const ok = commitValue(inputValue());
+      if (ok) {
+        closeMenus();
+      } else {
+        setSuggestOpen(true);
+        setPickerOpen(false);
+      }
+      return;
+    }
+    if (
       event.key === "Backspace" &&
       !event.currentTarget.value &&
       props.webhook()
@@ -972,6 +1339,9 @@ function EventsView(props) {
 
   return (
     <section>
+      <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement()}
+      </div>
       <div class="page-head">
         <div>
           <h1>Events</h1>
@@ -979,11 +1349,80 @@ function EventsView(props) {
       </div>
 
       <div class="toolbar">
-        <div class="search" onClick={focusSearch}>
+        <div
+          class="search"
+          onClick={focusSearch}
+          ref={searchEl}
+          onPointerDown={() => {
+            pointerDownInsideAt = Date.now();
+          }}
+        >
+          <input
+            ref={searchInput}
+            type="search"
+            role="combobox"
+            aria-label="Search events"
+            aria-autocomplete="list"
+            aria-expanded={menuOpen() && suggestions().length > 0}
+            aria-controls={
+              menuOpen() && suggestions().length > 0
+                ? "search-suggestions"
+                : undefined
+            }
+            aria-activedescendant={
+              menuOpen() && activeIndex() >= 0
+                ? suggestions()[activeIndex()]?.optionId
+                : undefined
+            }
+            placeholder={
+              props.webhook()
+                ? `Search in ${props.webhook()}…`
+                : "Search events…"
+            }
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            enterkeyhint="search"
+            spellcheck={false}
+            value={inputValue()}
+            onInput={onSearchInput}
+            onKeyDown={onSearchKeyDown}
+            onFocus={onSearchFocus}
+            onFocusOut={onSearchFocusOut}
+          />
           <Show when={props.webhook()}>
-            <span class="search-token" title={`Webhook: ${props.webhook()}`}>
-              <span class="search-token-key">webhook:</span>
-              <span class="search-token-value">{props.webhook()}</span>
+            <span
+              class="search-token webhook-pill"
+              title={`Webhook: ${props.webhook()}`}
+            >
+              <button
+                type="button"
+                class="search-pill-btn"
+                aria-haspopup="listbox"
+                aria-expanded={pickerOpen()}
+                aria-label={`Change webhook filter, currently ${props.webhook()}`}
+                onClick={openWebhookPicker}
+              >
+                <span
+                  class="search-pill-dot"
+                  style={`--tag-color:${webhookColor(props.webhook(), currentWebhookMeta()?.id)}`}
+                  aria-hidden="true"
+                />
+                <span class="search-token-value">{props.webhook()}</span>
+                <svg
+                  width="10"
+                  height="10"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
               <button
                 type="button"
                 class="search-token-remove"
@@ -1006,50 +1445,12 @@ function EventsView(props) {
               </button>
             </span>
           </Show>
-          <input
-            ref={searchInput}
-            type="search"
-            role="combobox"
-            aria-label="Search events"
-            aria-autocomplete="list"
-            aria-expanded={suggestVisible()}
-            aria-controls="search-suggestions"
-            aria-activedescendant={
-              suggestVisible() && suggestions().length > 0
-                ? `search-suggest-${activeIndex()}`
-                : undefined
-            }
-            placeholder={
-              props.webhook()
-                ? `Search in ${props.webhook()}…`
-                : "Search events or type webhook:…"
-            }
-            autocomplete="off"
-            spellcheck={false}
-            value={inputValue()}
-            onInput={onSearchInput}
-            onKeyDown={onSearchKeyDown}
-            onFocus={() => {
-              if (autocomplete().open) setSuggestOpen(true);
-            }}
-            onBlur={() => {
-              setSuggestOpen(false);
-              const value = inputValue();
-              if (value !== props.query()) {
-                const parsed = applyFilterTokens(value, true);
-                if (parsed === null) {
-                  props.setQuery(value);
-                  props.setPage(1);
-                }
-              }
-            }}
-          />
           <Show when={inputValue()}>
             <button
               type="button"
               class="search-clear"
-              aria-label="Clear search"
-              title="Clear search (Esc)"
+              aria-label="Clear search text"
+              title="Clear text (Esc)"
               onClick={clearSearch}
             >
               <svg
@@ -1067,21 +1468,47 @@ function EventsView(props) {
               </svg>
             </button>
           </Show>
-          <Show when={suggestVisible()}>
-            <div class="search-suggest" id="search-suggestions" role="listbox">
+          <Show
+            when={
+              props.webhook() ||
+              props.range() !== DEFAULT_RANGE ||
+              !!inputValue().trim()
+            }
+          >
+            <button
+              type="button"
+              class="search-reset"
+              title="Reset search, webhook and time range"
+              onClick={clearFilters}
+            >
+              Reset
+            </button>
+          </Show>
+          <Show when={menuOpen()}>
+            <div class="search-suggest">
+              <Show when={tokenError() && suggestions().length > 0}>
+                <div class="search-suggest-error" role="alert">
+                  {tokenError()}
+                </div>
+              </Show>
               <Show
                 when={suggestions().length > 0}
                 fallback={
-                  <div class="search-suggest-empty">
-                    {autocomplete().emptyText}
+                  <div class="search-suggest-empty" role="status">
+                    {tokenError() || menuEmptyText()}
                   </div>
                 }
               >
-                <div class="search-suggest-list">
+                <div
+                  id="search-suggestions"
+                  class="search-suggest-list"
+                  role="listbox"
+                  aria-label="Search suggestions"
+                >
                   <For each={suggestions()}>
                     {(item, index) => (
                       <div
-                        id={`search-suggest-${index()}`}
+                        id={item.optionId}
                         role="option"
                         aria-selected={index() === activeIndex()}
                         class="search-suggest-item"
@@ -1090,8 +1517,25 @@ function EventsView(props) {
                         onMouseEnter={() => setSuggestIndex(index())}
                         onClick={() => chooseSuggestion(item)}
                       >
-                        <span class="search-suggest-main">{item.label}</span>
-                        <span class="search-suggest-hint">{item.hint}</span>
+                        <Show
+                          when={
+                            index() === 0 ||
+                            suggestions()[index() - 1]?.group !== item.group
+                          }
+                        >
+                          <span class="search-suggest-group">
+                            {item.group}
+                          </span>
+                        </Show>
+                        <div class="search-suggest-row">
+                          <span
+                            class="search-suggest-main"
+                            title={item.label}
+                          >
+                            {item.label}
+                          </span>
+                          <span class="search-suggest-hint">{item.hint}</span>
+                        </div>
                       </div>
                     )}
                   </For>
@@ -1163,14 +1607,52 @@ function EventsView(props) {
             <Show
               when={items().length > 0}
               fallback={
-                hasFilters() ? (
+                hasTextOrWebhook() ? (
                   <div class="empty">
                     <strong>No matching events</strong>
-                    Try changing or clearing the current filters.
+                    <Show when={emptyDescription()}>
+                      <span>No results for {emptyDescription()}</span>
+                    </Show>
                     <div class="empty-actions">
-                      <button class="btn sm" type="button" onClick={clearFilters}>
+                      <Show when={props.range() !== "all"}>
+                        <button
+                          class="btn sm primary"
+                          type="button"
+                          onClick={showAllTime}
+                        >
+                          Search all time
+                        </button>
+                      </Show>
+                      <button
+                        class="btn sm"
+                        type="button"
+                        onClick={clearFilters}
+                      >
                         Clear filters
                       </button>
+                    </div>
+                  </div>
+                ) : props.range() !== "all" ? (
+                  <div class="empty">
+                    <strong>No events in {rangeLabel(props.range())}</strong>
+                    Try a wider time range.
+                    <div class="empty-actions">
+                      <button
+                        class="btn sm primary"
+                        type="button"
+                        onClick={showAllTime}
+                      >
+                        Search all time
+                      </button>
+                      <a
+                        class="btn sm"
+                        href="settings"
+                        onClick={(event) =>
+                          props.onLinkClick(event, "settings")
+                        }
+                      >
+                        Open Settings
+                      </a>
                     </div>
                   </div>
                 ) : (
@@ -1181,7 +1663,9 @@ function EventsView(props) {
                       <a
                         class="btn sm"
                         href="settings"
-                        onClick={(event) => props.onLinkClick(event, "settings")}
+                        onClick={(event) =>
+                          props.onLinkClick(event, "settings")
+                        }
                       >
                         Open Settings
                       </a>
@@ -1329,7 +1813,7 @@ function EventsView(props) {
           <span>
             Showing {items().length} of {total()} groups
             <Show when={busy()}>
-              <span class="updating-label" role="status">
+              <span class="updating-label">
                 {" "}
                 · Updating…
               </span>
