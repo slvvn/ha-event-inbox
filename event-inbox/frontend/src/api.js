@@ -53,6 +53,9 @@ export const api = {
   settings() {
     return request("api/settings");
   },
+  webhooks() {
+    return request("api/webhooks");
+  },
   saveSettings(retention_days) {
     return request("api/settings", {
       method: "POST",

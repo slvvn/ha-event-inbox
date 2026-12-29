@@ -27,6 +27,20 @@ import {
 
 const RANGES = ["all", "1h", "1", "7", "30"];
 const DEFAULT_RANGE = "7";
+const RANGE_OPTIONS = [
+  { value: "1h", label: "Last hour", aliases: ["1h", "hour", "1 hour"] },
+  { value: "1", label: "Last 24 hours", aliases: ["1", "24h", "1d", "24 hours", "24"] },
+  { value: "7", label: "Last 7 days", aliases: ["7", "7d", "7 days", "week"] },
+  { value: "30", label: "Last 30 days", aliases: ["30", "30d", "30 days", "month"] },
+  { value: "all", label: "All time", aliases: ["all", "any", "all time"] },
+];
+const RANGE_LABELS = Object.fromEntries(
+  RANGE_OPTIONS.map((option) => [option.value, option.label])
+);
+
+function rangeLabel(value) {
+  return RANGE_LABELS[value] || RANGE_LABELS[DEFAULT_RANGE];
+}
 const BASE_PATH = (() => {
   try {
     const path = new URL(document.baseURI).pathname;
@@ -82,6 +96,74 @@ function parseWebhookFilter(text, allowAtEnd = false) {
     .replace(/\s+/g, " ")
     .trim();
   return { webhook, query: rest };
+}
+
+function parseRangeFilter(text, allowAtEnd = false) {
+  const trailing = allowAtEnd ? "(?=\\s|$)" : "(?=\\s)";
+  const re = new RegExp(`(?:^|\\s)range:(?:"([^"]+)"|(\\S+))${trailing}`, "i");
+  const match = text.match(re);
+  if (!match) return null;
+  const raw = (match[1] || match[2] || "").trim().toLowerCase();
+  if (!raw) return null;
+  const option = RANGE_OPTIONS.find(
+    (item) =>
+      item.value.toLowerCase() === raw ||
+      item.label.toLowerCase() === raw ||
+      item.aliases.includes(raw)
+  );
+  if (!option) return null;
+  const rest = (
+    text.slice(0, match.index) +
+    " " +
+    text.slice(match.index + match[0].length)
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+  return { range: option.value, query: rest };
+}
+
+function buildSearchSuggestions(value, webhookNames) {
+  const match = value.match(/(?:^|\s)([^\s]*)$/);
+  const fragment = match ? match[1] : "";
+  if (!fragment) return [];
+  const colon = fragment.indexOf(":");
+  if (colon === -1) {
+    const prefix = fragment.toLowerCase();
+    return [
+      { kind: "key", key: "range", token: "range:", label: "range:", hint: "Time range" },
+      { kind: "key", key: "webhook", token: "webhook:", label: "webhook:", hint: "Webhook" },
+    ].filter((item) => item.key.startsWith(prefix));
+  }
+  const key = fragment.slice(0, colon).toLowerCase();
+  const val = fragment.slice(colon + 1).toLowerCase();
+  if (key === "range") {
+    return RANGE_OPTIONS.filter(
+      (option) =>
+        !val ||
+        option.value.toLowerCase().startsWith(val) ||
+        option.label.toLowerCase().startsWith(val) ||
+        option.aliases.some((alias) => alias.startsWith(val))
+    ).map((option) => ({
+      kind: "value",
+      token: `range:${option.value}`,
+      label: `range:${option.value}`,
+      hint: option.label,
+    }));
+  }
+  if (key === "webhook") {
+    return (webhookNames || [])
+      .filter((name) => !val || name.toLowerCase().includes(val))
+      .map((name) => {
+        const quoted = /\s/.test(name) ? `"${name.replace(/"/g, "")}"` : name;
+        return {
+          kind: "value",
+          token: `webhook:${quoted}`,
+          label: `webhook:${name}`,
+          hint: "Webhook",
+        };
+      });
+  }
+  return [];
 }
 
 function App() {
@@ -587,6 +669,19 @@ function EventsView(props) {
   const [busy, setBusy] = createSignal(false);
   const [refreshing, setRefreshing] = createSignal(false);
   const [error, setError] = createSignal("");
+  const [webhookNames, setWebhookNames] = createSignal([]);
+  const [suggestOpen, setSuggestOpen] = createSignal(false);
+  const [suggestIndex, setSuggestIndex] = createSignal(0);
+  let suppressSuggest = false;
+  const suggestions = createMemo(() =>
+    buildSearchSuggestions(props.query(), webhookNames())
+  );
+  const activeIndex = () =>
+    Math.max(0, Math.min(suggestIndex(), suggestions().length - 1));
+  createEffect(() => {
+    suggestions();
+    if (!suppressSuggest) setSuggestIndex(0);
+  });
   let debounceTimer;
   let busyTimer;
   let seq = 0;
@@ -684,6 +779,15 @@ function EventsView(props) {
   }
 
   onMount(() => {
+    api.webhooks()
+      .then((res) => {
+        setWebhookNames(
+          (res?.webhooks || [])
+            .map((webhook) => webhook.name)
+            .filter(Boolean)
+        );
+      })
+      .catch(() => {});
     document.addEventListener("click", onDocumentClick);
     document.addEventListener("keydown", onDocumentKeyDown);
   });
@@ -735,6 +839,12 @@ function EventsView(props) {
     requestAnimationFrame(() => searchInput?.focus());
   }
 
+  function removeRange() {
+    props.setRange("all");
+    props.setPage(1);
+    requestAnimationFrame(() => searchInput?.focus());
+  }
+
   function clearSearch() {
     props.setQuery("");
     props.setPage(1);
@@ -754,27 +864,101 @@ function EventsView(props) {
     props.setRefresh((n) => n + 1);
   }
 
-  function applyWebhookToken(value, allowAtEnd) {
-    const parsed = parseWebhookFilter(value, allowAtEnd);
-    if (!parsed) return null;
-    props.setWebhook(parsed.webhook);
-    props.setQuery(parsed.query);
-    props.setPage(1);
-    return parsed;
+  function applyFilterTokens(value, allowAtEnd) {
+    let next = value;
+    let changed = false;
+    for (let i = 0; i < 4; i++) {
+      const webhookParsed = parseWebhookFilter(next, allowAtEnd);
+      if (webhookParsed) {
+        props.setWebhook(webhookParsed.webhook);
+        next = webhookParsed.query;
+        changed = true;
+        continue;
+      }
+      const rangeParsed = parseRangeFilter(next, allowAtEnd);
+      if (rangeParsed) {
+        props.setRange(rangeParsed.range);
+        next = rangeParsed.query;
+        changed = true;
+        continue;
+      }
+      break;
+    }
+    if (changed) {
+      props.setQuery(next);
+      props.setPage(1);
+      return next;
+    }
+    return null;
+  }
+
+  function currentFragment(value) {
+    const match = value.match(/(?:^|\s)([^\s]*)$/);
+    return match ? match[1] : "";
+  }
+
+  function replaceFragment(value, replacement) {
+    const fragment = currentFragment(value);
+    return value.slice(0, value.length - fragment.length) + replacement;
+  }
+
+  function chooseSuggestion(item) {
+    if (item.kind === "key") {
+      suppressSuggest = true;
+      props.setQuery(replaceFragment(props.query(), item.token));
+      suppressSuggest = false;
+      setSuggestOpen(true);
+      setSuggestIndex(0);
+      requestAnimationFrame(() => searchInput?.focus());
+      return;
+    }
+    const next = replaceFragment(props.query(), item.token + " ");
+    suppressSuggest = true;
+    const remaining = applyFilterTokens(next, true);
+    suppressSuggest = false;
+    if (remaining !== null) {
+      props.setQuery(remaining);
+      setSuggestOpen(false);
+      setSuggestIndex(0);
+      requestAnimationFrame(() => searchInput?.focus());
+    }
   }
 
   function onSearchInput(event) {
     const value = event.currentTarget.value;
-    const parsed = applyWebhookToken(value, false);
-    if (parsed) {
-      event.currentTarget.value = parsed.query;
+    const parsed = applyFilterTokens(value, false);
+    if (parsed !== null) {
+      event.currentTarget.value = parsed;
+      setSuggestOpen(true);
       return;
     }
     props.setQuery(value);
     props.setPage(1);
+    setSuggestOpen(true);
   }
 
   function onSearchKeyDown(event) {
+    if (suggestions().length > 0) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (suggestOpen()) {
+          event.preventDefault();
+          const delta = event.key === "ArrowDown" ? 1 : -1;
+          const count = suggestions().length;
+          setSuggestIndex((activeIndex() + delta + count) % count);
+          return;
+        }
+      }
+      if (event.key === "Enter" && suggestOpen()) {
+        event.preventDefault();
+        chooseSuggestion(suggestions()[activeIndex()]);
+        return;
+      }
+      if (event.key === "Escape" && suggestOpen()) {
+        event.preventDefault();
+        setSuggestOpen(false);
+        return;
+      }
+    }
     if (event.key === "Escape") {
       if (props.query()) {
         event.preventDefault();
@@ -788,29 +972,29 @@ function EventsView(props) {
       }
     }
     if (event.key === "Enter") {
-      const parsed = applyWebhookToken(event.currentTarget.value, true);
-      if (parsed) {
+      const parsed = applyFilterTokens(event.currentTarget.value, true);
+      if (parsed !== null) {
         event.preventDefault();
-        event.currentTarget.value = parsed.query;
+        event.currentTarget.value = parsed;
+        setSuggestOpen(false);
       }
     } else if (
       event.key === "Backspace" &&
-      !event.currentTarget.value &&
-      props.webhook()
+      !event.currentTarget.value
     ) {
-      event.preventDefault();
-      removeWebhook();
+      if (props.webhook()) {
+        event.preventDefault();
+        removeWebhook();
+      } else if (props.range() !== "all") {
+        event.preventDefault();
+        removeRange();
+      }
     }
   }
 
   function focusSearch(event) {
-    if (event.target.closest(".search-token")) return;
+    if (event.target.closest(".search-token, .search-suggest")) return;
     searchInput?.focus();
-  }
-
-  function onRangeChange(event) {
-    props.setRange(event.currentTarget.value);
-    props.setPage(1);
   }
 
   return (
@@ -836,35 +1020,37 @@ function EventsView(props) {
             <circle cx="11" cy="11" r="7" />
             <path d="m20 20-3.5-3.5" />
           </svg>
-          <label class="search-token search-range-token" title="Time range">
-            <span class="search-token-key">range:</span>
-            <select
-              class="search-range-select"
-              aria-label="Time range"
-              value={props.range()}
-              onChange={onRangeChange}
+          <Show when={props.range() !== "all"}>
+            <span
+              class="search-token"
+              title={`Range: ${rangeLabel(props.range())}`}
             >
-              <option value="all">All time</option>
-              <option value="1h">Last hour</option>
-              <option value="1">Last 24 hours</option>
-              <option value="7">Last 7 days</option>
-              <option value="30">Last 30 days</option>
-            </select>
-            <svg
-              class="search-range-chevron"
-              width="10"
-              height="10"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </label>
+              <span class="search-token-key">range:</span>
+              <span class="search-token-value">
+                {rangeLabel(props.range())}
+              </span>
+              <button
+                type="button"
+                class="search-token-remove"
+                aria-label={`Clear time range ${rangeLabel(props.range())}`}
+                onClick={removeRange}
+              >
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              </button>
+            </span>
+          </Show>
           <Show when={props.webhook()}>
             <span class="search-token" title={`Webhook: ${props.webhook()}`}>
               <span class="search-token-key">webhook:</span>
@@ -894,17 +1080,30 @@ function EventsView(props) {
           <input
             ref={searchInput}
             type="search"
+            role="combobox"
             aria-label="Search events"
+            aria-autocomplete="list"
+            aria-expanded={suggestOpen() && suggestions().length > 0}
+            aria-controls="search-suggestions"
+            aria-activedescendant={
+              suggestOpen() && suggestions().length > 0
+                ? `search-suggest-${activeIndex()}`
+                : undefined
+            }
             placeholder={
               props.webhook()
                 ? `Search in ${props.webhook()}…`
-                : "Search or filter webhook:UniFi…"
+                : "Search events or type range:, webhook:…"
             }
             autocomplete="off"
             spellcheck={false}
             value={props.query()}
             onInput={onSearchInput}
             onKeyDown={onSearchKeyDown}
+            onFocus={() => {
+              if (suggestions().length > 0) setSuggestOpen(true);
+            }}
+            onBlur={() => setSuggestOpen(false)}
           />
           <Show when={props.query()}>
             <button
@@ -928,6 +1127,27 @@ function EventsView(props) {
                 <path d="m6 6 12 12" />
               </svg>
             </button>
+          </Show>
+          <Show when={suggestOpen() && suggestions().length > 0}>
+            <div class="search-suggest" id="search-suggestions" role="listbox">
+              <For each={suggestions()}>
+                {(item, index) => (
+                  <div
+                    id={`search-suggest-${index()}`}
+                    role="option"
+                    aria-selected={index() === activeIndex()}
+                    class="search-suggest-item"
+                    classList={{ active: index() === activeIndex() }}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setSuggestIndex(index())}
+                    onClick={() => chooseSuggestion(item)}
+                  >
+                    <span class="search-suggest-main">{item.label}</span>
+                    <span class="search-suggest-hint">{item.hint}</span>
+                  </div>
+                )}
+              </For>
+            </div>
           </Show>
         </div>
         <button
