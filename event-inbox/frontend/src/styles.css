@@ -1296,6 +1296,41 @@ input.control:focus {
 .card-body {
   padding: 16px;
 }
+.payload-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.payload-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.payload-toggle h2 {
+  margin: 0;
+}
+.payload-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+.payload-chevron.open {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .payload-chevron {
+    transition: none;
+  }
+}
 pre.code {
   margin: 0;
   padding: 14px 16px;

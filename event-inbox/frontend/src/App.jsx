@@ -1883,6 +1883,7 @@ function DistributionValues(props) {
 
 function EventDetail(props) {
   const [raw, setRaw] = createSignal(false);
+  const [payloadOpen, setPayloadOpen] = createSignal(false);
 
   async function loadGroupEvents(data) {
     const all = [];
@@ -1925,6 +1926,7 @@ function EventDetail(props) {
   createEffect(() => {
     props.id;
     setRaw(false);
+    setPayloadOpen(false);
   });
 
   const ev = () => eventQuery.data || null;
@@ -2342,59 +2344,86 @@ function EventDetail(props) {
 
             <div class="card">
               <div class="card-head">
-                <h2>Payload</h2>
-                <div class="copy-row">
-                  <Show when={!showTable()}>
-                    <button class="btn sm" type="button" onClick={copyPayload}>
-                      <CopyIcon /> Copy body
-                    </button>
-                  </Show>
-                  <Show when={ev().is_json}>
-                    <button
-                      class="btn sm"
-                      type="button"
-                      onClick={() => setRaw((value) => !value)}
-                    >
-                      {raw() ? (
-                        <>
-                          <TableIcon /> Table
-                        </>
-                      ) : (
-                        <>
-                          <CodeIcon /> Raw payload
-                        </>
-                      )}
-                    </button>
-                  </Show>
-                </div>
-              </div>
-              <Show
-                when={showTable()}
-                fallback={
-                  <Show
-                    when={ev().is_json}
-                    fallback={<pre class="code">{ev().body_text}</pre>}
+                <button
+                  class="payload-toggle"
+                  type="button"
+                  aria-expanded={payloadOpen()}
+                  aria-controls="payload-body"
+                  onClick={() => setPayloadOpen((value) => !value)}
+                >
+                  <span
+                    class="payload-chevron"
+                    classList={{ open: payloadOpen() }}
+                    aria-hidden="true"
                   >
-                    <pre
-                      class="code"
-                      innerHTML={highlightJson(ev().body_json)}
-                    />
-                  </Show>
-                }
-              >
-                <div class="payload-table-wrap">
-                  <table class="payload-table">
-                    <tbody>
-                      <For each={payloadRows()}>
-                        {([key, value]) => (
-                          <tr>
-                            <th scope="row" title={key}>{key}</th>
-                            <td title={String(value)}>{value}</td>
-                          </tr>
+                    <ChevronRightIcon />
+                  </span>
+                  <h2>Payload</h2>
+                </button>
+                <Show when={payloadOpen()}>
+                  <div class="copy-row">
+                    <Show when={!showTable()}>
+                      <button
+                        class="btn sm"
+                        type="button"
+                        onClick={copyPayload}
+                      >
+                        <CopyIcon /> Copy body
+                      </button>
+                    </Show>
+                    <Show when={ev().is_json}>
+                      <button
+                        class="btn sm"
+                        type="button"
+                        onClick={() => setRaw((value) => !value)}
+                      >
+                        {raw() ? (
+                          <>
+                            <TableIcon /> Table
+                          </>
+                        ) : (
+                          <>
+                            <CodeIcon /> Raw payload
+                          </>
                         )}
-                      </For>
-                    </tbody>
-                  </table>
+                      </button>
+                    </Show>
+                  </div>
+                </Show>
+              </div>
+              <Show when={payloadOpen()}>
+                <div id="payload-body">
+                  <Show
+                    when={showTable()}
+                    fallback={
+                      <Show
+                        when={ev().is_json}
+                        fallback={<pre class="code">{ev().body_text}</pre>}
+                      >
+                        <pre
+                          class="code"
+                          innerHTML={highlightJson(ev().body_json)}
+                        />
+                      </Show>
+                    }
+                  >
+                    <div class="payload-table-wrap">
+                      <table class="payload-table">
+                        <tbody>
+                          <For each={payloadRows()}>
+                            {([key, value]) => (
+                              <tr>
+                                <th scope="row" title={key}>
+                                  {key}
+                                </th>
+                                <td title={String(value)}>{value}</td>
+                              </tr>
+                            )}
+                          </For>
+                        </tbody>
+                      </table>
+                    </div>
+                  </Show>
                 </div>
               </Show>
             </div>
