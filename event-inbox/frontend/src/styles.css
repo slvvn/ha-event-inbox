@@ -1063,6 +1063,14 @@ input.control:focus {
   letter-spacing: -0.02em;
   word-break: break-word;
 }
+.detail-message {
+  margin: 0 0 10px;
+  max-width: 76ch;
+  color: var(--muted);
+  font-size: 14.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
 .detail-meta {
   display: flex;
   flex-direction: column;

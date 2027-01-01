@@ -361,6 +361,22 @@ export function extractNetworkFields(body) {
   return rows;
 }
 
+export function extractMessage(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return "";
+  for (const key of ["message", "msg", "description"]) {
+    const value = body[key];
+    if (
+      value !== undefined &&
+      value !== null &&
+      value !== "" &&
+      typeof value !== "object"
+    ) {
+      return String(value);
+    }
+  }
+  return "";
+}
+
 export function extractFields(body) {
   const out = [];
   if (!body || typeof body !== "object" || Array.isArray(body)) return out;
@@ -408,7 +424,6 @@ export function extractFields(body) {
   };
 
   add("Name", get(["name", "title", "event", "alert"]));
-  add("Message", get(["message", "msg", "description"]));
   add("Severity", get(["severity", "level"]));
   add(
     "Device",

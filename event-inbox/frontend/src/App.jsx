@@ -13,6 +13,7 @@ import {
   buildEventHistogram,
   detectHostTheme,
   extractFields,
+  extractMessage,
   extractNetworkFields,
   flattenPayload,
   fmtBytes,
@@ -2007,6 +2008,7 @@ function EventDetail(props) {
   };
 
   const fields = () => (ev() ? extractFields(ev().body_json) : []);
+  const detailMessage = () => (ev() ? extractMessage(ev().body_json) : "");
   const networkFields = () =>
     ev() ? extractNetworkFields(ev().body_json) : [];
   const summaryDistribution = createMemo(() => {
@@ -2164,6 +2166,9 @@ function EventDetail(props) {
         <div class="detail-head">
           <div class="detail-head-main">
             <h1 class="detail-title">{ev().summary}</h1>
+            <Show when={detailMessage()}>
+              <p class="detail-message">{detailMessage()}</p>
+            </Show>
             <div class="detail-meta">
               <Show when={ev().webhook_name}>
                 <div class="detail-meta-primary">
@@ -2328,6 +2333,26 @@ function EventDetail(props) {
           </aside>
 
           <div class="detail-main">
+            <Show when={showSummary()}>
+              <div class="card">
+                <div class="card-head">
+                  <h2>Summary</h2>
+                </div>
+                <table class="payload-table fields-table">
+                  <tbody>
+                    <For each={fields()}>
+                      {([key, value]) => (
+                        <tr>
+                          <th scope="row" title={key}>{key}</th>
+                          <td title={String(value)}>{String(value)}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </Show>
+
             <Show when={networkFields().length > 0}>
               <div class="card network-card">
                 <div class="card-head">
@@ -2341,26 +2366,6 @@ function EventDetail(props) {
                           <th scope="row" title={key}>
                             {key}
                           </th>
-                          <td title={String(value)}>{String(value)}</td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
-              </div>
-            </Show>
-
-            <Show when={showSummary()}>
-              <div class="card">
-                <div class="card-head">
-                  <h2>Summary</h2>
-                </div>
-                <table class="payload-table fields-table">
-                  <tbody>
-                    <For each={fields()}>
-                      {([key, value]) => (
-                        <tr>
-                          <th scope="row" title={key}>{key}</th>
                           <td title={String(value)}>{String(value)}</td>
                         </tr>
                       )}
