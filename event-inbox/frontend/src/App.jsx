@@ -12,7 +12,6 @@ import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import {
   buildEventHistogram,
   detectHostTheme,
-  extractFields,
   extractMessage,
   extractNetworkFields,
   flattenPayload,
@@ -2007,21 +2006,20 @@ function EventDetail(props) {
     return index > 0 ? groupEvents()[index - 1] || null : null;
   };
 
-  const fields = () => (ev() ? extractFields(ev().body_json) : []);
   const detailMessage = () => (ev() ? extractMessage(ev().body_json) : "");
   const networkFields = () =>
     ev() ? extractNetworkFields(ev().body_json) : [];
   const summaryDistribution = createMemo(() => {
     const current = ev();
     if (!current || !current.is_json || !current.body_json) return [];
-    const keys = extractFields(current.body_json).map(([key]) => key);
+    const keys = extractNetworkFields(current.body_json).map(([key]) => key);
     if (!keys.length) return [];
     const events = groupEvents();
     if (events.length <= 1) return [];
     const countsByKey = new Map(keys.map((key) => [key, new Map()]));
     for (const item of events) {
       if (!item.body_json) continue;
-      for (const [key, raw] of extractFields(item.body_json)) {
+      for (const [key, raw] of extractNetworkFields(item.body_json)) {
         const counts = countsByKey.get(key);
         if (!counts) continue;
         const text = String(raw);
@@ -2046,19 +2044,6 @@ function EventDetail(props) {
   const showTable = () => !!ev() && ev().is_json && !raw();
   const payloadRows = () =>
     ev() && ev().is_json ? flattenPayload(ev().body_json) : [];
-  const showSummary = () => {
-    const event = ev();
-    if (!event || !event.is_json || fields().length === 0) return false;
-    const body = event.body_json;
-    return (
-      !!body &&
-      typeof body === "object" &&
-      !Array.isArray(body) &&
-      Object.values(body).some(
-        (value) => value !== null && typeof value === "object"
-      )
-    );
-  };
   const lastSeenInGroup = () => {
     const list = groupEvents();
     return list.length ? list[0].received_at : ev()?.received_at;
@@ -2267,7 +2252,7 @@ function EventDetail(props) {
             >
               <div class="card sidebar-card">
                 <div class="side-block">
-                  <h2 class="side-title">Summary distribution</h2>
+                  <h2 class="side-title">Network distribution</h2>
                   <div class="dist-list">
                     <For each={summaryDistribution()}>
                       {(entry) => {
@@ -2333,26 +2318,6 @@ function EventDetail(props) {
           </aside>
 
           <div class="detail-main">
-            <Show when={showSummary()}>
-              <div class="card">
-                <div class="card-head">
-                  <h2>Summary</h2>
-                </div>
-                <table class="payload-table fields-table">
-                  <tbody>
-                    <For each={fields()}>
-                      {([key, value]) => (
-                        <tr>
-                          <th scope="row" title={key}>{key}</th>
-                          <td title={String(value)}>{String(value)}</td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
-              </div>
-            </Show>
-
             <Show when={networkFields().length > 0}>
               <div class="card network-card">
                 <div class="card-head">
