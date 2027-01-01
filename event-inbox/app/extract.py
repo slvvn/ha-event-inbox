@@ -85,19 +85,46 @@ def _compact_json(value: Any) -> str:
 
 def build_summary(parsed: Any, raw_text: str, is_json: bool) -> tuple[str, str]:
     if is_json and isinstance(parsed, dict):
-        params = parsed.get("parameters")
-        maps = [params, parsed]
+        raw_params = parsed.get("parameters")
+        raw_network = parsed.get("network")
+        params = raw_params if isinstance(raw_params, dict) else {}
+        network = raw_network if isinstance(raw_network, dict) else {}
+        maps = [network, params, parsed]
 
         name = _first(maps, ["name", "title", "event", "alert", "summary"])
         device = (
-            _first(maps, ["UNIFIsrcClientAlias", "UNIFIsrcClientHostname", "client_alias", "client_name"])
+            _first(
+                maps,
+                [
+                    "UNIFIsrcClientAlias",
+                    "UNIFIsrcClientHostname",
+                    "client_alias",
+                    "client_name",
+                    "source",
+                ],
+            )
             or _lookup_matching(maps, ("src",), ("alias", "host", "name"))
             or _first(maps, ["UNIFIsrcClientIp"])
-            or _first(maps, ["device", "host", "hostname", "source_name", "device_name"])
+            or _first(
+                maps,
+                ["device", "host", "hostname", "source_name", "device_name"],
+            )
         )
         message = _first(maps, ["message", "msg", "description"])
-        policy = _first(maps, ["UNIFIpolicyName", "policy_name", "policy"])
-        destination = _first(maps, ["UNIFIdstDeviceName", "UNIFIdstDeviceIp", "destination_name"])
+        policy = _first(
+            maps, ["UNIFIpolicyName", "UNIFIfirewallPolicy", "policy_name", "policy"]
+        )
+        destination = _first(
+            maps,
+            [
+                "UNIFIdstDeviceName",
+                "UNIFIdstDeviceIp",
+                "destination",
+                "destination_ip",
+                "destination_name",
+                "destination_domain",
+            ],
+        )
 
         if name and policy:
             summary = f"{name} — {policy}"

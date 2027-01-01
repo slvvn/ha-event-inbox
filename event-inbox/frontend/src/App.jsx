@@ -13,6 +13,7 @@ import {
   buildEventHistogram,
   detectHostTheme,
   extractFields,
+  extractNetworkFields,
   flattenPayload,
   fmtBytes,
   fmtBucketRange,
@@ -2006,6 +2007,8 @@ function EventDetail(props) {
   };
 
   const fields = () => (ev() ? extractFields(ev().body_json) : []);
+  const networkFields = () =>
+    ev() ? extractNetworkFields(ev().body_json) : [];
   const summaryDistribution = createMemo(() => {
     const current = ev();
     if (!current || !current.is_json || !current.body_json) return [];
@@ -2325,6 +2328,28 @@ function EventDetail(props) {
           </aside>
 
           <div class="detail-main">
+            <Show when={networkFields().length > 0}>
+              <div class="card network-card">
+                <div class="card-head">
+                  <h2>Network</h2>
+                </div>
+                <table class="payload-table fields-table network-table">
+                  <tbody>
+                    <For each={networkFields()}>
+                      {([key, value]) => (
+                        <tr>
+                          <th scope="row" title={key}>
+                            {key}
+                          </th>
+                          <td title={String(value)}>{String(value)}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </Show>
+
             <Show when={showSummary()}>
               <div class="card">
                 <div class="card-head">

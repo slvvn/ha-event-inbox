@@ -152,7 +152,10 @@ def _normalize_payload(parsed: Any, is_json: bool, body_text: str) -> dict[str, 
         elif raw_params is not None:
             merged["parameters"] = raw_params
         for key, value in parsed.items():
-            if key not in ("name", "message", "parameters", "severity"):
+            if (
+                key not in ("name", "message", "parameters", "severity")
+                and key not in merged
+            ):
                 merged[key] = value
         return {
             "name": parsed.get("name", ""),
@@ -192,6 +195,84 @@ def _migrate_payloads(conn: sqlite3.Connection) -> None:
             (encoded, encoded, summary, subtitle, row["id"]),
         )
     _set_setting(conn, "payload_rule_forward_v2", "1")
+
+
+_NETWORK_FIELD_SOURCES = [
+    ("action", ("act", "action")),
+    ("direction", ("UNIFIdirection", "direction")),
+    ("protocol", ("proto", "protocol")),
+    (
+        "source",
+        ("UNIFIsrcClientAlias", "UNIFIsrcClientHostname", "source"),
+    ),
+    ("source_ip", ("UNIFIsrcClientIp", "source_ip")),
+    ("source_port", ("spt", "source_port")),
+    ("source_mac", ("UNIFIsrcClientMac", "source_mac")),
+    ("source_zone", ("UNIFIsrcZone", "source_zone")),
+    (
+        "destination",
+        ("UNIFIdstDeviceName", "UNIFIdstDeviceIp", "destination"),
+    ),
+    ("destination_ip", ("dst", "UNIFIdstDeviceIp", "destination_ip")),
+    ("destination_port", ("dpt", "destination_port")),
+    ("destination_domain", ("UNIFIdstDomain", "destination_domain")),
+    ("destination_zone", ("UNIFIdstZone", "destination_zone")),
+    (
+        "policy",
+        ("UNIFIpolicyName", "UNIFIfirewallPolicy", "policy", "policy_name"),
+    ),
+    ("policy_type", ("UNIFIpolicyType", "policy_type")),
+    ("category", ("UNIFIcategory", "category")),
+    ("application", ("app", "application")),
+    ("risk", ("UNIFIrisk", "risk")),
+    ("time", ("UNIFIutcTime", "UNIFItcTime", "time")),
+]
+
+
+def _derive_network(params: Any) -> dict[str, Any]:
+    if not isinstance(params, dict):
+        return {}
+    network: dict[str, Any] = {}
+    for field, keys in _NETWORK_FIELD_SOURCES:
+        for key in keys:
+            value = params.get(key)
+            if (
+                value is not None
+                and value != ""
+                and not isinstance(value, (dict, list))
+                and not (field == "application" and value == "network")
+            ):
+                network[field] = value
+                break
+    return network
+
+
+def _migrate_network_payloads(conn: sqlite3.Connection) -> None:
+    """Add a structured network object to existing payloads when derivable."""
+    if _get_setting(conn, "network_rule_v1") == "1":
+        return
+    rows = conn.execute("SELECT id, body_json FROM events").fetchall()
+    for row in rows:
+        raw_json = row["body_json"]
+        if not raw_json:
+            continue
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            continue
+        if not isinstance(parsed, dict) or isinstance(parsed.get("network"), dict):
+            continue
+        network = _derive_network(parsed.get("parameters"))
+        if not network:
+            continue
+        parsed["network"] = network
+        encoded = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
+        summary, subtitle = extract.build_summary(parsed, encoded, True)
+        conn.execute(
+            "UPDATE events SET body_text = ?, body_json = ?, summary = ?, subtitle = ? WHERE id = ?",
+            (encoded, encoded, summary, subtitle, row["id"]),
+        )
+    _set_setting(conn, "network_rule_v1", "1")
 
 
 def init_db() -> None:
@@ -241,6 +322,7 @@ def init_db() -> None:
         _migrate_webhooks(conn)
         _migrate_summaries(conn)
         _migrate_payloads(conn)
+        _migrate_network_payloads(conn)
         conn.commit()
     finally:
         conn.close()

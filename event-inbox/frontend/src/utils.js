@@ -313,6 +313,54 @@ export function flattenPayload(value) {
   return rows;
 }
 
+const NETWORK_FIELD_DEFS = [
+  ["action", "Action"],
+  ["direction", "Direction"],
+  ["protocol", "Protocol"],
+  ["source", "Source"],
+  ["source_ip", "Source IP"],
+  ["source_port", "Source port"],
+  ["source_mac", "Source MAC"],
+  ["source_zone", "Source zone"],
+  ["destination", "Destination"],
+  ["destination_ip", "Destination IP"],
+  ["destination_port", "Destination port"],
+  ["destination_domain", "Destination domain"],
+  ["destination_zone", "Destination zone"],
+  ["policy", "Policy"],
+  ["policy_type", "Policy type"],
+  ["category", "Category"],
+  ["application", "Application"],
+  ["risk", "Risk"],
+  ["time", "Time"],
+];
+
+export function extractNetworkFields(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return [];
+  const network = body.network;
+  if (!network || typeof network !== "object" || Array.isArray(network)) {
+    return [];
+  }
+  const rows = [];
+  const seen = new Set();
+  const add = (key, label) => {
+    const value = network[key];
+    if (value === undefined || value === null || value === "") return;
+    seen.add(key);
+    rows.push([
+      label || key,
+      typeof value === "object" ? JSON.stringify(value) : String(value),
+    ]);
+  };
+  for (const [key, label] of NETWORK_FIELD_DEFS) {
+    add(key, label);
+  }
+  for (const key of Object.keys(network)) {
+    if (!seen.has(key)) add(key, key);
+  }
+  return rows;
+}
+
 export function extractFields(body) {
   const out = [];
   if (!body || typeof body !== "object" || Array.isArray(body)) return out;
@@ -323,7 +371,13 @@ export function extractFields(body) {
     !Array.isArray(body.parameters)
       ? body.parameters
       : {};
-  const maps = [params, body];
+  const network =
+    body.network &&
+    typeof body.network === "object" &&
+    !Array.isArray(body.network)
+      ? body.network
+      : {};
+  const maps = [network, params, body];
 
   const get = (keys) => {
     for (const map of maps) {
@@ -366,11 +420,12 @@ export function extractFields(body) {
       "hostname",
       "client_name",
       "source_name",
+      "source",
     ])
   );
   add("Source IP", get(["UNIFIsrcClientIp", "source_ip", "ip"]));
-  add("Zone", get(["UNIFIsrcZone", "zone"]));
-  add("Policy", get(["UNIFIpolicyName", "policy_name", "policy"]));
+  add("Zone", get(["UNIFIsrcZone", "source_zone", "zone"]));
+  add("Policy", get(["UNIFIpolicyName", "UNIFIfirewallPolicy", "policy_name", "policy"]));
   add("Risk", get(["UNIFIrisk", "risk"]));
 
   const proto = get(["proto", "protocol"]);
@@ -386,11 +441,13 @@ export function extractFields(body) {
       "UNIFIdstDeviceName",
       "UNIFIdstDeviceIp",
       "destination",
+      "destination_ip",
       "destination_name",
+      "destination_domain",
       "dst_ip",
     ])
   );
-  add("Alarm time", get(["UNIFItcTime", "time", "timestamp"]));
+  add("Alarm time", get(["UNIFItcTime", "UNIFIutcTime", "time", "timestamp"]));
 
   if (!out.length) {
     for (const key of Object.keys(body)) {
