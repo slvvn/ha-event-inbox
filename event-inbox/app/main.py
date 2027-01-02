@@ -205,6 +205,14 @@ def api_event(event_id: int) -> dict[str, Any]:
     return event
 
 
+@ui_app.get("/api/events/{event_id}/group")
+def api_event_group(event_id: int) -> dict[str, Any]:
+    group = db.get_event_group(event_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return group
+
+
 @ui_app.get("/api/settings")
 def api_settings() -> dict[str, Any]:
     return {

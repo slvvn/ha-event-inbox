@@ -10,7 +10,6 @@ import {
 import { api } from "./api";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import {
-  buildEventHistogram,
   detectHostTheme,
   extractMessage,
   extractNetworkFields,
@@ -2498,43 +2497,17 @@ function EventDetail(props) {
   const [raw, setRaw] = createSignal(false);
   const [payloadOpen, setPayloadOpen] = createSignal(false);
 
-  async function loadGroupEvents(data) {
-    const all = [];
-    let total = 0;
-    for (let page = 1; page <= 1000; page++) {
-      const res = await api.events({
-        webhook_id: data.webhook_id ?? -1,
-        summary: data.summary,
-        page,
-        pageSize: 100,
-        includeBody: true,
-      });
-      const items = res.items || [];
-      all.push(...items);
-      total = res.total ?? all.length;
-      if (!items.length || all.length >= total) break;
-    }
-    return { items: all, total: total || all.length };
-  }
-
   const eventQuery = createQuery(() => ({
     queryKey: ["event", props.id],
     queryFn: () => api.event(props.id),
     enabled: props.id != null,
   }));
 
-  const groupQuery = createQuery(() => {
-    const data = eventQuery.data;
-    return {
-      queryKey: [
-        "event-group",
-        data?.webhook_id ?? -1,
-        data?.summary || "",
-      ],
-      queryFn: () => loadGroupEvents(data),
-      enabled: !!data,
-    };
-  });
+  const groupQuery = createQuery(() => ({
+    queryKey: ["event-group", props.id],
+    queryFn: () => api.eventGroup(props.id),
+    enabled: !!eventQuery.data,
+  }));
 
   createEffect(() => {
     props.id;
@@ -2545,16 +2518,12 @@ function EventDetail(props) {
   const ev = () => eventQuery.data || null;
   const loading = () => eventQuery.isPending;
   const error = () => eventQuery.error?.message || "";
-  const groupEvents = () => {
-    const data = groupQuery.data;
-    if (data?.items?.length) return data.items;
-    return ev() ? [ev()] : [];
-  };
-  const groupTotal = () => {
-    const data = groupQuery.data;
-    if (data?.total) return data.total;
-    return ev() ? 1 : 0;
-  };
+  const groupData = () => groupQuery.data || null;
+  const groupTotal = () => groupData()?.total ?? 0;
+  const groupError = () =>
+    groupQuery.error
+      ? groupQuery.error.message || "Failed to load group history"
+      : "";
   const groupLoading = () =>
     eventQuery.isPending || (!!eventQuery.data && groupQuery.isPending);
 
@@ -2567,12 +2536,14 @@ function EventDetail(props) {
     }
   });
 
-  const groupIndex = createMemo(() =>
-    groupEvents().findIndex((item) => item.id === props.id)
-  );
-  const groupHistogram = createMemo(() =>
-    buildEventHistogram(groupEvents(), "all")
-  );
+  const groupHistogram = createMemo(() => {
+    const hist = groupData()?.histogram;
+    return {
+      start: hist?.start ?? 0,
+      end: hist?.end ?? 0,
+      buckets: hist?.buckets || [],
+    };
+  });
   const currentBucketIndex = createMemo(() => {
     const event = ev();
     if (!event) return -1;
@@ -2612,63 +2583,20 @@ function EventDetail(props) {
       currentIndex,
     };
   });
-  const olderEvent = () => {
-    const index = groupIndex();
-    return index >= 0 ? groupEvents()[index + 1] || null : null;
-  };
-  const newerEvent = () => {
-    const index = groupIndex();
-    return index > 0 ? groupEvents()[index - 1] || null : null;
-  };
+  const olderEventId = () => groupData()?.older_event_id ?? null;
+  const newerEventId = () => groupData()?.newer_event_id ?? null;
 
   const detailMessage = () => (ev() ? extractMessage(ev().body_json) : "");
   const petkitFields = () =>
     ev() ? extractPetkitFields(ev().body_json) : [];
   const networkFields = () =>
     ev() ? extractNetworkFields(ev().body_json) : [];
-  const summaryDistribution = createMemo(() => {
-    const current = ev();
-    if (!current || !current.is_json || !current.body_json) return [];
-    const keys = extractNetworkFields(current.body_json).map(([key]) => key);
-    if (!keys.length) return [];
-    const events = groupEvents();
-    if (events.length <= 1) return [];
-    const countsByKey = new Map(keys.map((key) => [key, new Map()]));
-    for (const item of events) {
-      if (!item.body_json) continue;
-      for (const [key, raw] of extractNetworkFields(item.body_json)) {
-        const counts = countsByKey.get(key);
-        if (!counts) continue;
-        const text = String(raw);
-        counts.set(text, (counts.get(text) || 0) + 1);
-      }
-    }
-    return keys
-      .map((key) => {
-        const counts = countsByKey.get(key);
-        const sorted = [...counts.entries()].sort(
-          (a, b) => b[1] - a[1] || a[0].localeCompare(b[0])
-        );
-        const total = sorted.reduce((sum, [, count]) => sum + count, 0);
-        return {
-          key,
-          total,
-          values: sorted.map(([value, count]) => ({ value, count })),
-        };
-      })
-      .filter((entry) => entry.total > 0);
-  });
+  const summaryDistribution = () => groupData()?.distribution || [];
   const showTable = () => !!ev() && ev().is_json && !raw();
   const payloadRows = () =>
     ev() && ev().is_json ? flattenPayload(ev().body_json) : [];
-  const lastSeenInGroup = () => {
-    const list = groupEvents();
-    return list.length ? list[0].received_at : ev()?.received_at;
-  };
-  const firstSeenInGroup = () => {
-    const list = groupEvents();
-    return list.length ? list[list.length - 1].received_at : ev()?.received_at;
-  };
+  const lastSeenInGroup = () => groupData()?.last_seen || "";
+  const firstSeenInGroup = () => groupData()?.first_seen || "";
 
   function copyPayload() {
     const event = ev();
@@ -2694,13 +2622,14 @@ function EventDetail(props) {
           when={
             ev() &&
             !groupLoading() &&
-            groupEvents().length > 1 &&
-            groupIndex() >= 0
+            !groupError() &&
+            groupTotal() > 1 &&
+            !!groupData()
           }
         >
           <div class="occurrence-nav">
             <Show
-              when={olderEvent()}
+              when={olderEventId()}
               fallback={
                 <span class="btn sm disabled">
                   <ChevronLeftIcon /> Previous
@@ -2709,17 +2638,17 @@ function EventDetail(props) {
             >
               <a
                 class="btn sm"
-                href={`events/${olderEvent().id}`}
+                href={`events/${olderEventId()}`}
                 title="Older occurrence"
                 onClick={(event) =>
-                  props.onLinkClick(event, `events/${olderEvent().id}`)
+                  props.onLinkClick(event, `events/${olderEventId()}`)
                 }
               >
                 <ChevronLeftIcon /> Previous
               </a>
             </Show>
             <Show
-              when={newerEvent()}
+              when={newerEventId()}
               fallback={
                 <span class="btn sm disabled">
                   Next <ChevronRightIcon />
@@ -2728,10 +2657,10 @@ function EventDetail(props) {
             >
               <a
                 class="btn sm"
-                href={`events/${newerEvent().id}`}
+                href={`events/${newerEventId()}`}
                 title="Newer occurrence"
                 onClick={(event) =>
-                  props.onLinkClick(event, `events/${newerEvent().id}`)
+                  props.onLinkClick(event, `events/${newerEventId()}`)
                 }
               >
                 Next <ChevronRightIcon />
@@ -2765,6 +2694,21 @@ function EventDetail(props) {
           )
         }
       >
+        <Show when={!groupLoading() && groupError()}>
+          <div class="group-error" role="alert">
+            <div class="group-error-text">
+              <strong>Couldn't load group history</strong>
+              <span>{groupError()}</span>
+            </div>
+            <button
+              class="btn sm"
+              type="button"
+              onClick={() => groupQuery.refetch()}
+            >
+              <RefreshIcon /> Retry
+            </button>
+          </div>
+        </Show>
         <div class="detail-head">
           <div class="detail-head-main">
             <h1 class="detail-title">{ev().summary}</h1>
@@ -2796,8 +2740,9 @@ function EventDetail(props) {
           <Show
             when={
               !groupLoading() &&
+              !groupError() &&
               groupTotal() > 1 &&
-              groupEvents().length > 0
+              groupHistogram().buckets.length > 0
             }
           >
             <div class="detail-head-chart">
@@ -2851,7 +2796,9 @@ function EventDetail(props) {
                     <dt>Size</dt>
                     <dd>{fmtBytes(ev().size_bytes)}</dd>
                   </div>
-                  <Show when={!groupLoading() && groupTotal() > 1}>
+                  <Show
+                    when={!groupLoading() && !groupError() && groupTotal() > 1}
+                  >
                     <div class="meta-row">
                       <dt>First seen</dt>
                       <dd>{fmtDate(firstSeenInGroup())}</dd>
@@ -2865,7 +2812,12 @@ function EventDetail(props) {
               </div>
             </div>
             <Show
-              when={!groupLoading() && summaryDistribution().length > 0}
+              when={
+                !groupLoading() &&
+                !groupError() &&
+                groupTotal() > 1 &&
+                summaryDistribution().length > 0
+              }
             >
               <div class="card sidebar-card">
                 <div class="side-block">

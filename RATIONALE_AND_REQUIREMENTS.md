@@ -366,7 +366,7 @@ Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates leg
 ### 6.4 API list shapes
 
 - `/api/groups` returns `items`, `total`, `page`, `page_size`, `total_pages`, `histogram_start`, `histogram_end`, `status`, `status_counts`; each group item includes summary, webhook id/name, event_count, first_seen, last_seen, latest_event_id, latest subtitle/content_type/source_ip, `is_network`, `is_petkit`, `is_resolved`, `resolved_at`, and 24-element histogram.
-- `/api/events` returns `items`, `total`, `page`, `page_size`, `total_pages`; items include event metadata plus `webhook_name`, optional `is_json`/`body_json` when `include_body=1`. Pagination is 1-based; page size is clamped 1–100. Event detail group history is loaded via exact `webhook_id` (or `-1` when null) plus exact `summary`, not by webhook name.
+- `/api/events` returns `items`, `total`, `page`, `page_size`, `total_pages`; items include event metadata plus `webhook_name`, optional `is_json`/`body_json` when `include_body=1`. Pagination is 1-based; page size is clamped 1–100. Event detail group history is aggregated server-side via `GET /api/events/<id>/group` using the event's exact `webhook_id` (or `-1` when null) plus exact `summary`, not by webhook name; the response contains only aggregate metadata, neighbor ids, histogram buckets, and network value counts, never event lists or payload bodies.
 
 ---
 
@@ -382,6 +382,7 @@ All UI/API endpoints shall be served on the UI listener and require Home Assista
 | GET | `/api/groups` | Params `q`, `range`, `webhook`, `status` (default unresolved; validates `unresolved|resolved|all`), `page`, `page_size`; see §6.4. |
 | GET | `/api/network/values` | Params `key`, `range`, `webhook`; returns `{key, values:[{value,count}]}` for valid network keys, sorted count desc then value, capped at 50. |
 | GET | `/api/events/<id>` | Full event metadata plus `body_json`, `body_text`, `webhook_name`; 404 if missing. |
+| GET | `/api/events/<id>/group` | Server-side aggregate history for the event's full unfiltered group `(webhook_id or -1, summary)`; 404 if the event is missing. Returns `webhook_id`, `summary`, `total`, `first_seen`, `last_seen`, `older_event_id`/`newer_event_id` (nullable immediate neighbor ids in `received_at DESC, id DESC` list order), `histogram` as `{start, end, buckets: [{start, end, count}]}` (24 equal all-time buckets in epoch milliseconds), and `distribution` as `[{key: <display label>, total, values: [{value, count}]}]` for network keys present on the current event, with values sorted count descending then value ascending. Excludes event lists and payload bodies. |
 | POST | `/api/events/<id>/resolve` | Resolve the event's group; 404 if event missing; returns `{ok, webhook_id, summary, is_resolved, resolved_upto}`. |
 | DELETE | `/api/events/<id>/resolve` | Unresolve the event's group; same shape with `is_resolved:false`. |
 | POST | `/api/events/prune/<older_than_days>` | Delete events older than N days (`0..36500`); returns `{ok, deleted, older_than_days}`; 400 if out of range. |
@@ -451,12 +452,13 @@ Tools:
 
 ### 9.3 Event detail view
 
-- Top navigation: back to Events, Previous/Next occurrence controls when the event's group has multiple occurrences (ordered oldest→newest; disabled at ends). Group occurrences are loaded by the event's stable `webhook_id` (or `-1` when null) plus exact `summary`, so duplicate webhook names do not mix groups and deleted webhooks still resolve their history.
+- Top navigation: back to Events, Previous/Next occurrence controls when the event's group has multiple occurrences (ordered oldest→newest; disabled at ends). Group history is fetched from the server-side aggregate endpoint `GET /api/events/<id>/group` by the event's stable `webhook_id` (or `-1` when null) plus exact `summary`, so duplicate webhook names do not mix groups and deleted webhooks still resolve their history. The UI shall not page through or download every sibling event payload to compute group history. Previous/Next links use the returned `older_event_id`/`newer_event_id`; group `total`, `first_seen`/`last_seen`, histogram, and network distribution come from the aggregate response.
+- Group history error state: while group history loads, the occurrence navigation, sparkline, First/Last seen rows, and distribution card remain hidden or in their loading state. If the group history request fails, the view shall show a visible group-history error banner/card with a Retry button that refetches the aggregate while keeping the current event detail usable; it shall not fabricate a single-event total, first/last seen values, or navigation links.
 - Heading: full summary; below it the event message (when present); meta line with webhook swatch/name, Event #id, content type, formatted received timestamp.
-- Heading right: occurrence sparkline for multi-event groups — last up to 10 non-empty 24-cycle buckets, equal-width bars with 2px gap, 48px high, intensity proportional to count, current bucket marker/clamped, accessible description.
+- Heading right: occurrence sparkline for multi-event groups — last up to 10 non-empty buckets from the returned 24-bucket all-time histogram, equal-width bars with 2px gap, 48px high, intensity proportional to count, current bucket marker/clamped, accessible description.
 - Sidebar:
   - **Details** card: Source IP, Size, and (multi-event groups) First seen / Last seen.
-  - **Network distribution** card when group has multiple events and network fields: per network field, top 3 values + expandable “Other” with count/percentage bars; compact Sentry-style.
+  - **Network distribution** card when the group has multiple events and distribution data exists: per network field present on the current event, top 3 values + expandable “Other” with count/percentage bars; compact Sentry-style.
 - Main column:
   - **PetKit** card when PetKit fields exist (ordered rows from §5.3).
   - **Network** card when network fields exist (ordered rows from §5.2 plus any extra keys).
@@ -496,6 +498,7 @@ Tools:
 - Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server.
 - Graceful shutdown shall stop all three HTTP servers and the retention worker on SIGTERM/SIGINT.
 - Group resolution is keyed by stable `(webhook_id or -1, summary)` and per group, not per event; new occurrences automatically reopen resolved groups.
+- Event group history aggregates shall be computed server-side with SQL aggregation over the group's events (unfiltered by search/status/time range); responses shall contain aggregates only, never event lists or payload bodies, and event detail loading shall not fetch unbounded sibling payload pages.
 
 ---
 
@@ -509,5 +512,6 @@ The repository shall include a runnable stdlib test suite covering at minimum:
 - Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases.
 - Atomic webhook soft deletion: not-found (including already deleted), last-webhook refusal, deletion preserving event `webhook_id` and display name, deleted webhook exclusion from active lists/counts and token lookup/rotation, schema upgrade adding `deleted_at`, and concurrent deletion leaving exactly one active webhook.
 - Event grouping, search tokens (`status:`, `network:`), free-text summary/subtitle-only matching, event `webhook_id` filtering (positive id, `-1` for null legacy events, omitted for all), group history isolation for duplicate webhook names and soft-deleted webhooks, resolve/unresolve/reopen behavior, and API/MCP auth as feasible.
+- Event group history aggregate endpoint: 404 for missing events, unfiltered total/first/last seen, ordering and neighbor ids including timestamp ties, duplicate-name webhook isolation, soft-deleted webhook attribution, histogram bucket bounds/sums, network distribution labels/order/counts, plain-text/malformed group members, and responses excluding payload bodies and event lists.
 
 Frontend production build shall succeed (`npm run build` in `frontend/`), and Python modules shall compile cleanly. Behavior changes shall be verified before deployment; the specification shall remain synchronized with the implementation.

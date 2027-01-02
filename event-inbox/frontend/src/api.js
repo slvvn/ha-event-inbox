@@ -61,6 +61,9 @@ export const api = {
   event(id) {
     return request("api/events/" + encodeURIComponent(id));
   },
+  eventGroup(id) {
+    return request("api/events/" + encodeURIComponent(id) + "/group");
+  },
   resolveEvent(id, resolved = true) {
     return request(
       "api/events/" + encodeURIComponent(id) + "/resolve",

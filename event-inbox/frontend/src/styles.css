@@ -1071,6 +1071,28 @@ input.control:focus {
   gap: 8px;
   flex-wrap: wrap;
 }
+.group-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.group-error-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.group-error-text strong {
+  color: var(--danger);
+}
 .occurrence-count {
   color: var(--muted);
   font-size: 12px;

@@ -122,6 +122,10 @@ the intake listener (port `8099`).
 - `GET /api/network/values` — params `key`, `range`, `webhook`; distinct values
   and counts for a network field (top 50)
 - `GET /api/events/{id}` — event detail
+- `GET /api/events/{id}/group` — server-side aggregate group history for the
+  event's group: `total`, `first_seen`/`last_seen`, `older_event_id`/
+  `newer_event_id`, 24-bucket all-time `histogram`, and network value
+  `distribution` (no payloads or event lists)
 - `POST /api/events/{id}/resolve` — resolve the event's group
 - `DELETE /api/events/{id}/resolve` — unresolve the event's group
 - `POST /api/events/prune/{older_than_days}` — delete events older than N days

@@ -1179,6 +1179,246 @@ def get_event(event_id: int) -> dict[str, Any] | None:
     return item
 
 
+_NETWORK_DISPLAY_LABELS = [
+    ("action", "Action"),
+    ("direction", "Direction"),
+    ("protocol", "Protocol"),
+    ("source", "Source"),
+    ("source_ip", "Source IP"),
+    ("source_port", "Source port"),
+    ("source_mac", "Source MAC"),
+    ("source_zone", "Source zone"),
+    ("destination", "Destination"),
+    ("destination_ip", "Destination IP"),
+    ("destination_port", "Destination port"),
+    ("destination_domain", "Destination domain"),
+    ("destination_zone", "Destination zone"),
+    ("policy", "Policy"),
+    ("policy_type", "Policy type"),
+    ("category", "Category"),
+    ("application", "Application"),
+    ("risk", "Risk"),
+    ("time", "Time"),
+]
+
+
+def _network_labels_for_current(raw_json: str | None) -> list[tuple[str, str]]:
+    """Return the current event's network keys/labels in extractNetworkFields order."""
+    if not raw_json:
+        return []
+    try:
+        parsed = json.loads(raw_json)
+    except Exception:
+        return []
+    if not isinstance(parsed, dict):
+        return []
+    network = parsed.get("network")
+    if not isinstance(network, dict):
+        return []
+    labels: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for key, label in _NETWORK_DISPLAY_LABELS:
+        value = network.get(key)
+        if value is None or value == "":
+            continue
+        seen.add(key)
+        labels.append((key, label))
+    for key in network:
+        if key in seen:
+            continue
+        value = network.get(key)
+        if value is None or value == "":
+            continue
+        labels.append((key, key))
+    return labels
+
+
+def _js_value_string(value: Any, value_type: str | None = None) -> str:
+    if value_type == "true":
+        return "true"
+    if value_type == "false":
+        return "false"
+    if value_type in ("object", "array"):
+        if isinstance(value, (dict, list)):
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        try:
+            return json.dumps(json.loads(str(value)), ensure_ascii=False, separators=(",", ":"))
+        except Exception:
+            return str(value)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return str(value)
+
+
+def _group_histogram(times_ms: list[float]) -> dict[str, Any]:
+    now_ms = int(round(time.time() * 1000))
+    bucket_count = 24
+    if times_ms:
+        min_t = min(times_ms)
+        max_t = max(times_ms)
+    else:
+        min_t = now_ms - 3600 * 1000
+        max_t = now_ms
+    end = max(now_ms, max_t)
+    start = min(min_t, end - 3600 * 1000)
+    span = max(1, end - start)
+    step = span / bucket_count
+    counts = [0] * bucket_count
+    for t in times_ms:
+        if t < start or t > end + 1:
+            continue
+        index = int((t - start) // step)
+        if index >= bucket_count:
+            index = bucket_count - 1
+        if index < 0:
+            index = 0
+        counts[index] += 1
+    return {
+        "start": start,
+        "end": end,
+        "buckets": [
+            {
+                "start": start + index * step,
+                "end": start + (index + 1) * step,
+                "count": counts[index],
+            }
+            for index in range(bucket_count)
+        ],
+    }
+
+
+def get_event_group(event_id: int) -> dict[str, Any] | None:
+    """Aggregate group history for an event without returning event payloads."""
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT id, received_at, webhook_id, summary, body_json "
+            "FROM events WHERE id = ?",
+            (event_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        webhook_id = row["webhook_id"]
+        webhook_key = int(webhook_id) if webhook_id is not None else -1
+        summary = str(row["summary"])
+        received_at = str(row["received_at"])
+
+        aggregate = conn.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   MIN(received_at) AS first_seen,
+                   MAX(received_at) AS last_seen
+            FROM events
+            WHERE COALESCE(webhook_id, -1) = ? AND summary = ?
+            """,
+            (webhook_key, summary),
+        ).fetchone()
+        total = int(aggregate["total"])
+        first_seen = aggregate["first_seen"]
+        last_seen = aggregate["last_seen"]
+
+        newer = conn.execute(
+            """
+            SELECT id FROM events
+            WHERE COALESCE(webhook_id, -1) = ? AND summary = ?
+              AND (received_at > ? OR (received_at = ? AND id > ?))
+            ORDER BY received_at ASC, id ASC
+            LIMIT 1
+            """,
+            (webhook_key, summary, received_at, received_at, event_id),
+        ).fetchone()
+        older = conn.execute(
+            """
+            SELECT id FROM events
+            WHERE COALESCE(webhook_id, -1) = ? AND summary = ?
+              AND (received_at < ? OR (received_at = ? AND id < ?))
+            ORDER BY received_at DESC, id DESC
+            LIMIT 1
+            """,
+            (webhook_key, summary, received_at, received_at, event_id),
+        ).fetchone()
+
+        time_rows = conn.execute(
+            """
+            SELECT received_at FROM events
+            WHERE COALESCE(webhook_id, -1) = ? AND summary = ?
+            """,
+            (webhook_key, summary),
+        ).fetchall()
+
+        distribution: list[dict[str, Any]] = []
+        labels = _network_labels_for_current(row["body_json"])
+        if total > 1 and labels:
+            wanted = {key for key, _ in labels}
+            value_rows = conn.execute(
+                """
+                SELECT je.key AS key, je.type AS value_type,
+                       je.value AS value, COUNT(*) AS count
+                FROM (
+                    SELECT body_json AS bj FROM events
+                    WHERE COALESCE(webhook_id, -1) = ? AND summary = ?
+                      AND body_json IS NOT NULL AND json_valid(body_json)
+                      AND json_type(body_json, '$.network') = 'object'
+                ) e, json_each(e.bj, '$.network') je
+                GROUP BY je.key, je.type, je.value
+                """,
+                (webhook_key, summary),
+            ).fetchall()
+            counts_by_key: dict[str, dict[str, int]] = {key: {} for key in wanted}
+            for item in value_rows:
+                key = str(item["key"])
+                if key not in counts_by_key:
+                    continue
+                value_type = str(item["value_type"])
+                if value_type == "null":
+                    continue
+                value = _js_value_string(item["value"], value_type)
+                if value == "":
+                    continue
+                counts = counts_by_key[key]
+                counts[value] = counts.get(value, 0) + int(item["count"])
+            for key, label in labels:
+                counts = counts_by_key.get(key, {})
+                total_values = sum(counts.values())
+                if total_values <= 0:
+                    continue
+                values = [
+                    {"value": value, "count": count}
+                    for value, count in sorted(
+                        counts.items(), key=lambda item: (-item[1], item[0])
+                    )
+                ]
+                distribution.append(
+                    {"key": label, "total": total_values, "values": values}
+                )
+
+    times_ms: list[float] = []
+    for item in time_rows:
+        try:
+            parsed_time = datetime.fromisoformat(
+                str(item["received_at"]).replace("Z", "+00:00")
+            )
+            epoch_ms = round(parsed_time.timestamp() * 1000)
+            times_ms.append(epoch_ms)
+        except (TypeError, ValueError):
+            continue
+
+    return {
+        "webhook_id": webhook_id,
+        "summary": summary,
+        "total": total,
+        "first_seen": first_seen,
+        "last_seen": last_seen,
+        "older_event_id": int(older["id"]) if older is not None else None,
+        "newer_event_id": int(newer["id"]) if newer is not None else None,
+        "histogram": _group_histogram(times_ms),
+        "distribution": distribution,
+    }
+
+
 def delete_events_older_than(days: float) -> int:
     cutoff = _epoch_to_iso(
         (datetime.now(timezone.utc) - timedelta(days=days)).timestamp()
