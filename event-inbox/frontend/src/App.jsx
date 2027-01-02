@@ -2282,53 +2282,6 @@ function EventDetail(props) {
     }
   });
 
-  const groupHistogram = createMemo(() => {
-    const hist = groupData()?.histogram;
-    return {
-      start: hist?.start ?? 0,
-      end: hist?.end ?? 0,
-      buckets: hist?.buckets || [],
-    };
-  });
-  const currentBucketIndex = createMemo(() => {
-    const event = ev();
-    if (!event) return -1;
-    const time = Date.parse(event.received_at);
-    if (!Number.isFinite(time)) return -1;
-    return groupHistogram().buckets.findIndex(
-      (bucket) => time >= bucket.start && time <= bucket.end + 1
-    );
-  });
-  const visibleHistogram = createMemo(() => {
-    const hist = groupHistogram();
-    const all = hist.buckets;
-    let lastNonEmpty = -1;
-    all.forEach((bucket, index) => {
-      if (bucket.count > 0) lastNonEmpty = index;
-    });
-    const endLimit = lastNonEmpty >= 0 ? lastNonEmpty + 1 : all.length;
-    const size = Math.min(10, endLimit);
-    const current = currentBucketIndex();
-    let startIndex =
-      current >= 0 ? current - Math.floor(size / 2) : endLimit - size;
-    startIndex = Math.max(0, Math.min(startIndex, endLimit - size));
-    const buckets = all.slice(startIndex, startIndex + size);
-    const event = ev();
-    const time = event ? Date.parse(event.received_at) : NaN;
-    const currentIndex = Number.isFinite(time)
-      ? buckets.findIndex(
-          (bucket) => time >= bucket.start && time <= bucket.end + 1
-        )
-      : -1;
-    return {
-      buckets,
-      start: buckets.length ? buckets[0].start : hist.start,
-      end: buckets.length ? buckets[buckets.length - 1].end : hist.end,
-      max: Math.max(1, ...buckets.map((bucket) => bucket.count)),
-      total: buckets.reduce((sum, bucket) => sum + bucket.count, 0),
-      currentIndex,
-    };
-  });
   const olderEventId = () => groupData()?.older_event_id ?? null;
   const newerEventId = () => groupData()?.newer_event_id ?? null;
 
@@ -2521,49 +2474,6 @@ function EventDetail(props) {
               </div>
             </div>
           </div>
-          <Show
-            when={
-              !groupLoading() &&
-              !groupError() &&
-              groupTotal() > 1 &&
-              groupHistogram().buckets.length > 0
-            }
-          >
-            <div class="detail-head-chart">
-              <div
-                class="occ-spark"
-                role="img"
-                aria-label={`${groupTotal()} occurrences in group; showing last ${visibleHistogram().buckets.length} cycles from ${fmtShortDate(visibleHistogram().start)} to ${fmtShortDate(visibleHistogram().end)}; ${visibleHistogram().total} events in view; peak ${visibleHistogram().max} per bucket`}
-              >
-                <For each={visibleHistogram().buckets}>
-                  {(bucket, index) => {
-                    const max = () => visibleHistogram().max || 1;
-                    const intensity = () =>
-                      bucket.count
-                        ? Math.round(20 + 80 * (bucket.count / max()))
-                        : 0;
-                    return (
-                      <span
-                        class="mini-bar"
-                        classList={{
-                          zero: bucket.count === 0,
-                          current: index() === visibleHistogram().currentIndex,
-                        }}
-                        style={`--intensity:${intensity()}%`}
-                        title={`${bucket.count} ${
-                          bucket.count === 1 ? "event" : "events"
-                        }${
-                          index() === visibleHistogram().currentIndex
-                            ? " (current event)"
-                            : ""
-                        }`}
-                      />
-                    );
-                  }}
-                </For>
-              </div>
-            </div>
-          </Show>
         </div>
 
         <div class="detail-layout">
