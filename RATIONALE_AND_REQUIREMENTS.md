@@ -1,0 +1,510 @@
+# Event Monitor — Rationale and Requirements Specification
+
+**System:** local webhook event monitor delivered as a Home Assistant app  
+**Product name:** Event Monitor  
+**Primary interfaces:** Home Assistant ingress UI, webhook intake HTTP endpoint, MCP HTTP endpoint
+
+---
+
+## 1. Rationale
+
+### 1.1 Objective
+
+Event Monitor shall be a generic, local webhook event sink and inspection UI for Home Assistant. It shall receive arbitrary HTTP webhook payloads from automations, network equipment, and local device add-ons, store them locally, and make them searchable, groupable, inspectable, and manageable without a cloud dependency.
+
+The system shall:
+
+- Accept any content type up to 64 KiB with no user-supplied schema.
+- Support multiple named webhook endpoints, each with its own secret URL token.
+- Group repeated events into stable, readable event groups while keeping every individual occurrence.
+- Let the user search and filter groups by free text, time range, webhook, status, and structured network fields.
+- Render best-effort structured views for UniFi-style network events and PetKit T4/local-add-on events, while preserving generic JSON/text payloads.
+- Support resolving and reopening event groups so the default view focuses on unresolved activity.
+- Expose read and management capabilities through an authenticated local MCP server.
+- Run entirely locally inside Home Assistant, with the UI available through Home Assistant ingress and no LAN exposure required for the UI/API port.
+
+### 1.2 Architectural split
+
+The app shall run as a single process with three HTTP listeners:
+
+- **UI + API listener** (default `8098`, exposed only through Home Assistant ingress):
+  - Serves the SolidJS single-page UI and its static assets.
+  - Serves JSON API endpoints for the UI, MCP-independent local automation clients, and health checks.
+  - Rewrites the SPA `<base href>` from Home Assistant's `X-Ingress-Path` header so relative assets and API calls resolve under ingress.
+- **Webhook intake listener** (default `8099`, published to the LAN):
+  - Accepts `POST /hook/<token>` for every configured webhook endpoint.
+  - Provides `GET /healthz`.
+  - Requires only the per-webhook secret token; payloads carry no authentication of their own.
+- **MCP listener** (default `8100`, published to the LAN):
+  - Serves a Streamable HTTP MCP endpoint at `/mcp/<mcp-token>` and `/mcp` with `Authorization: Bearer <mcp-token>`.
+  - Exposes event inspection and webhook management tools.
+
+Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data directory configurable for local development/testing.
+
+### 1.3 Scope
+
+**Included:**
+
+- Generic webhook intake, named webhook endpoints, URL token rotation, and deletion.
+- Local event storage with configurable retention.
+- Event grouping by webhook identity and derived summary.
+- Free-text, status, webhook, network-field, and time-range filtering.
+- Structured recognition and display of UniFi-style network payloads and PetKit T4/local-add-on events.
+- Group resolution/unresolution and default unresolved filtering.
+- Event detail view with metadata, structured cards, payload table/raw views, occurrence navigation, and network value distribution.
+- Home Assistant sidebar panel/ingress UI with automatic light/dark theme following Home Assistant or system preference.
+- MCP tools for listing/searching events, reading an event, and managing webhooks.
+- A verification test suite for backend behavior and invariants.
+
+**Deliberate exclusions / non-goals:**
+
+- User accounts, RBAC, or app-local login for the UI/API listener; Home Assistant ingress provides UI access control.
+- Cloud hosting, cloud forwarding, external alerting, email/push notifications, or incident escalation.
+- Arbitrary payload transformation rules or user-defined schemas.
+- Editing or deleting individual events through the UI.
+- Per-webhook retention policies or storage quotas.
+- Forwarding MCP/webhook credentials to third parties.
+- Creating or modifying Home Assistant automations on behalf of the user.
+- Supporting payloads larger than 64 KiB.
+
+### 1.4 Operating constraints
+
+- The product shall operate on a local network without internet access.
+- Timestamps shall be stored and compared in UTC ISO-8601 format with millisecond precision and a `Z` suffix.
+- The UI shall not ship its own theme switch; it shall follow the parent Home Assistant theme (light/dark), falling back to the operating-system color scheme.
+- Secrets (webhook tokens, MCP token) shall not be logged. The MCP token file shall use owner-only permissions (`0600`).
+- Data migrations shall be idempotent and shall preserve original raw payloads and sender fields.
+
+---
+
+## 2. Configuration and Deployment
+
+### 2.1 App options
+
+| Option | Default | Requirement |
+|---|---|---|
+| `retention_days` | `90` | Integer from 7 to 3650. Overridable at runtime in Settings; saved value takes precedence over environment/app options. |
+| `webhook_host` | `""` | Optional host, IP, or complete `http(s)://…` base URL shown in generated webhook URLs. Empty means use the current browser hostname. |
+
+### 2.2 Environment / runtime
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATA_DIR` | `/data` | Directory containing `events.db`, settings, and token files. |
+| `RETENTION_DAYS` | from app options / `90` | Initial retention when no DB setting is stored. |
+| `WEBHOOK_HOST` | app option / empty | Host/base URL override for displayed webhook and MCP URLs. |
+| `UI_PORT` | `8098` | UI + API listener. |
+| `HOOK_PORT` | `8099` | Webhook intake listener. |
+| `MCP_PORT` | `8100` | MCP listener. |
+
+### 2.3 Packaging
+
+- The container shall be built in two stages: a Node frontend build stage producing static assets, and a Python runtime stage serving the backend with those assets copied into the app's static directory.
+- The app shall expose ports `8098`, `8099`, and `8100` in its container definition; Home Assistant app metadata shall publish only `8099/tcp` and `8100/tcp`, with `ingress_port: 8098`.
+- The app version shall be identical in `config.yaml` and `app/version.py` and shall be reported by the settings API and MCP `get_stats`.
+- A startup script shall create `/data`, pass app options into environment variables, and start the Python module entrypoint.
+
+### 2.4 Initial state
+
+- On first initialization with no webhooks configured, the app shall create one starter webhook named `Default` so the user can copy a working URL immediately. If a legacy single-token file exists with at least 32 characters, it may be reused as that webhook's token; otherwise a new random token is generated.
+- On first initialization, a random MCP token of at least 32 URL-safe characters shall be created if absent.
+
+### 2.5 Retention lifecycle
+
+- Retention cleanup shall run at startup, hourly while running, and immediately after retention is saved.
+- Cleanup shall delete events older than the current retention cutoff.
+- `GET /api/settings` shall expose the active retention, stats, tokens, host/ports, and version; `POST /api/settings` shall clamp/save retention to 7–3650.
+
+---
+
+## 3. Data Model and Persistence
+
+### 3.1 SQLite schema
+
+**`events`** shall store:
+
+- `id` integer primary key autoincrement.
+- `received_at` UTC ISO-8601 text.
+- `source_ip` text.
+- `content_type` text.
+- `size_bytes` integer (raw body byte length).
+- `body_text` text (stored payload representation used by legacy/non-JSON display).
+- `body_json` nullable text containing compact JSON for valid JSON payloads.
+- `body_original` nullable text containing the original decoded request body, never overwritten by migrations/normalization.
+- `summary` text and `subtitle` text used for grouping/display.
+- `webhook_id` nullable integer referencing the receiving webhook.
+
+**`webhooks`** shall store `id`, unique `name`, unique secret `token`, and `created_at`.
+
+**`settings`** shall be a key/value table for persisted settings and one-shot migration markers.
+
+**`group_resolutions`** shall store `(webhook_key, summary)` primary key, `resolved_at`, and `resolved_upto` (the highest event id covered by resolution). `webhook_key = -1` represents events whose webhook was deleted/detached.
+
+Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`/summary, and event webhook ownership.
+
+### 3.2 Storage invariants
+
+- A JSON object payload shall retain all sender fields. If it lacks a `network` object/null network and contains derivable UniFi-style fields in `parameters`, the app shall derive and attach a top-level `network` object before computing the summary.
+- An existing non-null `network` value shall never be overwritten, including non-object values.
+- New events shall store the decoded raw body in `body_original`.
+- Legacy database upgrades shall be one-shot, guarded by persisted settings, and idempotent on repeated startup:
+  - Upgrading legacy normalized payloads shall produce `name`, `message`, and merged `parameters` without dropping `severity` or other sender fields.
+  - Before rewriting a pre-existing row's `body_text`/`body_json`, the pre-rewrite body text shall be captured in `body_original` when that column is empty.
+  - Rows in databases that already passed a migration shall not have historical data fabricated.
+  - Missing `network` objects shall be backfilled from `parameters` for legacy rows without overwriting existing values.
+- Retention deletion shall remove expired events; it need not rewrite `group_resolutions`.
+
+---
+
+## 4. Webhook Intake and Webhook Management
+
+### 4.1 Intake contract
+
+`POST /hook/<token>` on the intake listener shall:
+
+1. Look up the webhook by exact token. Unknown/empty token returns HTTP `404` with JSON `{"ok": false, "error": "not found"}`.
+2. Stream/read the body with a hard limit of 65,536 bytes inclusive. Exceeding the limit returns HTTP `413` with `{"ok": false, "error": "payload too large (max 64 KB)"}`.
+3. Reject an empty body with HTTP `400` and `{"ok": false, "error": "empty body"}`.
+4. Record `content_type` from the request header, defaulting to `application/octet-stream`.
+5. Record `source_ip` from the first `X-Forwarded-For` entry when present, otherwise from the socket peer.
+6. Decode body bytes as UTF-8 with replacement, detect JSON via JSON parsing, derive summary/subtitle and any network fields, store the event attributed to the webhook, and return HTTP `202` with `{"ok": true, "event_id": <id>}`.
+7. On storage failure, log the error and return HTTP `500` with `{"ok": false, "error": "storage error"}`.
+8. Never require a particular content type or reject an unknown JSON shape; unknown payloads fall back safely.
+
+### 4.2 Webhook management semantics
+
+- Creating a webhook requires a trimmed non-empty name of 1–80 characters and generates a random token (`secrets.token_urlsafe(32)` or equivalent ≥32 URL-safe characters).
+- Webhook list items shall include `id`, `name`, `token`, `created_at`, `event_count`, and `last_received_at` (null if none).
+- Rotating a webhook token shall replace the token immediately so the old URL stops working; rotating a missing id returns not found.
+- Deleting a webhook shall atomically verify existence, enforce that at least one webhook remains, detach existing events (`webhook_id = NULL`), and delete the webhook in one SQLite write transaction. Statuses map to:
+  - missing → HTTP `404` `"Webhook not found"` / MCP `ValueError("Webhook <id> not found")`
+  - last webhook → HTTP `400` `"Keep at least one webhook"` / MCP `ValueError("Keep at least one webhook")`
+  - success → HTTP `{"ok": true}` / MCP `{"ok": true, "deleted_id": <id>}`
+- Concurrent delete attempts shall never leave zero webhooks.
+- Rotating the MCP token shall write a new random token atomically to the token file with `0600` permissions; the old token shall immediately stop authenticating.
+
+---
+
+## 5. Event Processing, Extraction, and Classification
+
+### 5.1 Generic summary/subtitle rules
+
+For valid JSON object events (after any network derivation), summary extraction shall inspect structured sources in priority order: network object, `parameters` object, then top-level object.
+
+- `name` comes from `name`, `title`, `event`, `alert`, or `summary`.
+- `policy` comes from UniFi policy keys (`UNIFIpolicyName`, `UNIFIfirewallPolicy`, `policy_name`, `policy`).
+- Summary priority:
+  1. `name` and `policy` → `"<name> — <policy>"`.
+  2. `name` → `name`.
+  3. PetKit-derived title (see §5.4).
+  4. device/source fallback (UniFi alias/hostname/client key, source name, device, host, hostname).
+  5. message.
+  6. compact JSON representation.
+- Subtitle priority:
+  1. message/msg/description.
+  2. PetKit detail string.
+  3. policy detail with destination when available: `"<device> → <destination> · <policy>"`, else `"<device or Event> · <policy>"`.
+  4. empty string.
+- Summary shall be truncated to 120 characters and subtitle to 240 characters with an ellipsis when truncated.
+- Valid non-object JSON (array/string/number/null) uses compact JSON as summary.
+- Plain text uses the first non-empty line as summary and the second non-empty line as subtitle; empty body displays `(empty)`.
+
+### 5.2 Structured `network` object
+
+The top-level `network` object identifies a network event. Derivation from `parameters` shall populate only non-empty scalar fields using this ordered source mapping:
+
+| Field | Source keys (first non-empty) |
+|---|---|
+| `action` | `act`, `action` |
+| `direction` | `UNIFIdirection`, `direction` |
+| `protocol` | `proto`, `protocol` |
+| `source` | `UNIFIsrcClientAlias`, `UNIFIsrcClientHostname`, `source` |
+| `source_ip` | `UNIFIsrcClientIp`, `source_ip` |
+| `source_port` | `spt`, `source_port` |
+| `source_mac` | `UNIFIsrcClientMac`, `source_mac` |
+| `source_zone` | `UNIFIsrcZone`, `source_zone` |
+| `destination` | `UNIFIdstDeviceName`, `UNIFIdstDeviceIp`, `destination` |
+| `destination_ip` | `dst`, `UNIFIdstDeviceIp`, `destination_ip` |
+| `destination_port` | `dpt`, `destination_port` |
+| `destination_domain` | `UNIFIdstDomain`, `destination_domain` |
+| `destination_zone` | `UNIFIdstZone`, `destination_zone` |
+| `policy` | `UNIFIpolicyName`, `UNIFIfirewallPolicy`, `policy`, `policy_name` |
+| `policy_type` | `UNIFIpolicyType`, `policy_type` |
+| `category` | `UNIFIcategory`, `category` |
+| `application` | `app`, `application` (ignore literal `"network"` for derived app) |
+| `risk` | `UNIFIrisk`, `risk` |
+| `time` | `UNIFIutcTime`, `UNIFItcTime`, `time` |
+
+- Additional keys present in an incoming `network` object shall be preserved and displayed after the predefined fields.
+- A group is classified as a network group when its latest matching event has a JSON object `body_json.network`.
+- UI event rows shall show a network-node icon for network events.
+
+### 5.3 PetKit integration
+
+The app shall recognize PetKit data from the PetKit local add-on schema and render it as a first-class event type:
+
+**Recognized shapes:**
+
+- Raw add-on event: `event_uid`, `ts`, `device_id`/`deviceId`, `event_type`/`eventType`, `content` (object or JSON string), optional `state`.
+- Derived visit record: `catId`, `catName`, `date`, `time`, `weight`, `duration`, `reason`, `wasteDetected`, `wasteWeight`, `interruptedReentry`.
+- Normalized wrapper whose `parameters` contains PetKit device/source/event fields, or a top-level/nested `petkit` object.
+
+PetKit detection applies when a payload has a PetKit source/device marker (source/device containing `petkit`) or PetKit-specific keys such as `event_type`, `eventType`, `event_uid`, `eventUid`, `catId`, `catName`, `wasteDetected`, `wasteWeight`, `pet_weight`, `time_in`, `time_out`, `is_shit`/`isShit`, `clean_weight`, `litter_weight`, `dump_weight`, or a `petkit` object.
+
+**Event type labels:**
+
+| Code | Label |
+|---|---|
+| 1 | Error start |
+| 2 | Error over |
+| 3 | Work start |
+| 4 | Mechanism step |
+| 5 | Clean over |
+| 6 | Dump over |
+| 7 | Reset over |
+| 8 | Deodorizing |
+| 9 | Weight check (pet_in) |
+| 10 | Toilet visit (pet_out) |
+| 11 | Litter correction |
+| 12 | Event 12 |
+| 13 | Stop step |
+| 14 | Stop start |
+| 15 | Stop pause |
+| 16 | Stop continue |
+| 17 | Light cycle |
+| 18 | Litter calibration |
+| 19 | Event 19 |
+| 20 | Pet appeared |
+| 21 | Deodorant reset |
+| 24 | Pet detection |
+| 51 | BLE relay start |
+| 53 | BLE relay data |
+
+**Title/subtitle rules:**
+
+- If an explicit `name` exists, generic naming wins.
+- Otherwise summary is `"<device> — <event label>"`, where device is `device`/`device_name`/`deviceName`, else `"PetKit <device_id>"`, else `"PetKit"`.
+- If no event type but a `catName` exists: `"<device or PetKit> — <catName> visit"`.
+- Otherwise `"<device or PetKit> — <petkit detail>"`.
+- Subtitle detail combines available fields in this order: cat name, pet/pet weight in `g`, duration/time window in `s`, waste yes/no with optional weight, action, error, result, reason, liquid `%`, clean/litter/dump weights in `g`, joined by ` · ` and capped at 220 chars.
+- PetKit groups shall show a paw-style icon in the event list and a **PetKit** detail card.
+- PetKit detail card fields (when present) include: Event label, Event type code, Device, Device ID, Cat, Cat ID, Date, Time, Weight (g), Duration (s), Waste, Waste weight (g), Interrupted re-entry, Error, Action, Result, Reason, Liquid (%), Clean weight (g), Litter weight (g), Dump weight (g), Source, Event UID, Test, followed by any remaining scalar content fields.
+- Existing normalized PetKit test payloads with `parameters.device`, `parameters.source`, and `parameters.test` shall classify as PetKit and display those fields.
+
+### 5.4 Other type classification
+
+Event list rows shall classify groups by latest matching event in this priority:
+
+1. PetKit (`is_petkit`) → paw icon.
+2. Network (`is_network`) → network-node icon.
+3. JSON content type → `{ }` badge.
+4. Text content type (`text/*`) → `TXT` badge.
+5. Otherwise → `…` badge.
+
+### 5.5 Payload storage and display
+
+- Valid JSON events expose both structured `body_json` and raw/pretty views; non-JSON events expose `body_text`.
+- The payload detail table shall flatten nested objects/arrays into dotted/indexed paths (`a.b[0].c`) and format primitive values as strings, `null`, and compact object/array literals for empty containers.
+- Raw JSON display shall syntax-highlight keys, strings, numbers, booleans, and null while HTML-escaping all content.
+
+---
+
+## 6. Search, Filtering, Grouping, and Resolution
+
+### 6.1 Grouping
+
+- Events shall be grouped by the pair `(webhook_key, summary)` where `webhook_key` is the event's `webhook_id` or `-1` when detached.
+- A group's displayed counts, first/last seen, and trend histogram shall be computed over the events matching the active query, filters, and time range.
+- Groups shall be ordered by latest matching event time descending, then latest event id descending.
+- Each group shall include a 24-bucket histogram over the active time range (or from the earliest matching event, clamped to at least a one-hour window when range is All time).
+- Group status resolution:
+  - Resolving an event's group shall store `resolved_upto` = highest event id in that group (unfiltered) and `resolved_at`.
+  - A group is resolved when `latest_event_id <= resolved_upto`.
+  - A newer event in the group (id above `resolved_upto`) reopens the group automatically.
+  - Unresolving deletes the resolution record.
+  - Default status filter is `unresolved`; `resolved` shows only resolved groups; `all` shows both.
+  - Responses include `status` and `status_counts: {unresolved, resolved}` over all groups matching non-status filters.
+
+### 6.2 Search language
+
+The query string `q` shall support:
+
+- `status:unresolved`, `status:resolved`, `status:all` — status token; stripped from free text; last valid token wins; default when absent is `unresolved`.
+- `network:<key>` — matches events whose `body_json.network.<key>` is present and non-empty.
+- `network:<key>=<value>` or `network:<key>="<quoted value>"` — case-insensitive substring match of stringified network field value against `value`.
+  - Supported keys are the 19 predefined keys from §5.2.
+  - Invalid/unknown keys are ignored by the backend parser and remain free text; the UI validates and rejects unknown keys/dangling tokens before committing.
+- Free text: remaining whitespace-separated terms; each term must match (AND, case-insensitive substring, SQL LIKE with `%`/`_` escaped) either `summary` or `subtitle`. Free text shall not search payload body, source IP, content type, or webhook name.
+- Webhook filtering is a separate exact case-insensitive name match; `summary` filtering is an exact match for internal group loading.
+
+Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates legacy aliases `hour`/`1hour` for one hour. Range filters on `received_at >= cutoff`.
+
+### 6.3 UI search interaction
+
+- The search bar shall contain filter tags/pills plus a free-text input:
+  - `status:<value>` tag unless status is `all`; default `unresolved` visible as a tag.
+  - One removable tag per network key, rendered as key/value.
+  - Webhook filter tag with deterministic identity color and webhook name; clicking opens the webhook picker.
+- Structured tokens typed in the input shall auto-convert to tags:
+  - `network:key="quoted"` converts when the closing quote is typed.
+  - `network:key=value` / `network:key` convert on space, Enter, blur, or value suggestion selection.
+  - Valid `status:<value>` converts immediately when complete.
+  - `webhook:<name>` converts using webhook-name resolution (exact or unique prefix).
+- Duplicate network keys replace the prior tag for that key.
+- Backspace on an empty input removes the rightmost filter: webhook tag, then last network tag, then status tag (which sets status to `all`). No individual × remove buttons on status/network tags.
+- Invalid/dangling tokens show inline errors and do not become literal searches; invalid drafts revert on blur/leave.
+- Empty-focus menu shall show available filter prefixes (`network:`, `webhook:`, `status:`) and recent searches (max 5, stored in `localStorage` under `event-monitor:recent-searches`). No webhook value list, no `All webhooks` pseudo-entry, and no group headings shall be shown there.
+- Typing `webhook:` autocompletes configured webhooks, ranked exact → prefix → substring then event count; only real webhooks are listed. Typing `network:` lists the 19 field keys (prefix/substring ranking), selecting a key inserts `network:<key>=`.
+- Typing `network:<key>=` fetches distinct values from `/api/network/values` for the active range/webhook, filtered by partial typed value (prefix prioritized then frequency), showing event counts and quoting values containing spaces on selection; selection adds the tag directly.
+- Keyboard: ArrowUp/Down moves active suggestion only on user action; Enter commits active option or free text; Tab accepts active option; Escape closes menus/clears text/removes webhook in order; search input is a combobox with listbox options, stable option IDs, `aria-controls` only when open, `aria-activedescendant` only when active.
+- Empty states shall distinguish: contextual “No matching events” with clear options; “No unresolved events”/“No resolved events” with switch button when only opposite status exists; “No events in <range>” with Search all time; “No events yet” only with All time and no filters.
+- Search state shall sync to the URL (`q`, `range`, `webhook`, `page`) using replaceState; Reset clears text, tags, status default, webhook, and range.
+
+### 6.4 API list shapes
+
+- `/api/groups` returns `items`, `total`, `page`, `page_size`, `total_pages`, `histogram_start`, `histogram_end`, `status`, `status_counts`; each group item includes summary, webhook id/name, event_count, first_seen, last_seen, latest_event_id, latest subtitle/content_type/source_ip, `is_network`, `is_petkit`, `is_resolved`, `resolved_at`, and 24-element histogram.
+- `/api/events` returns `items`, `total`, `page`, `page_size`, `total_pages`; items include event metadata plus `webhook_name`, optional `is_json`/`body_json` when `include_body=1`. Pagination is 1-based; page size is clamped 1–100.
+
+---
+
+## 7. HTTP API
+
+All UI/API endpoints shall be served on the UI listener and require Home Assistant ingress in deployment; the app shall not add its own login.
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/` and SPA routes (`/events/<id>`, `/settings`, etc.) | Serve the SPA with base href from `X-Ingress-Path`; API/assets paths are never SPA fallbacks. Unknown `/api/...` and `/assets/...` return 404. |
+| GET | `/healthz` | `{"ok": true}` (also on intake listener). |
+| GET | `/api/events` | Params `q`, `range`, `webhook`, `summary`, `page`, `page_size`, `include_body`; see §6.4. |
+| GET | `/api/groups` | Params `q`, `range`, `webhook`, `status` (default unresolved; validates `unresolved|resolved|all`), `page`, `page_size`; see §6.4. |
+| GET | `/api/network/values` | Params `key`, `range`, `webhook`; returns `{key, values:[{value,count}]}` for valid network keys, sorted count desc then value, capped at 50. |
+| GET | `/api/events/<id>` | Full event metadata plus `body_json`, `body_text`, `webhook_name`; 404 if missing. |
+| POST | `/api/events/<id>/resolve` | Resolve the event's group; 404 if event missing; returns `{ok, webhook_id, summary, is_resolved, resolved_upto}`. |
+| DELETE | `/api/events/<id>/resolve` | Unresolve the event's group; same shape with `is_resolved:false`. |
+| POST | `/api/events/prune/<older_than_days>` | Delete events older than N days (`0..36500`); returns `{ok, deleted, older_than_days}`; 400 if out of range. |
+| POST | `/api/events/prune-range/<start_epoch>/<end_epoch>` | Delete events in `[start,end]` epoch range; 400 if end <= start; returns `{ok, deleted, start, end}`. |
+| GET | `/api/settings` | Returns `retention_days`, `webhooks`, `webhook_host`, `webhook_port`, `mcp_port`, `mcp_token`, `version`, `stats`. |
+| POST | `/api/settings` | Body `{retention_days}` validated 7–3650; saves, runs cleanup, returns `{ok, retention_days}`. |
+| GET | `/api/webhooks` | Returns `{webhooks:[...]}`. |
+| POST | `/api/webhooks` | Body `{name}` 1–80 chars trimmed non-empty; returns `{ok, webhook}`; 400 if blank. |
+| POST | `/api/webhooks/<id>/rotate` | Rotates token; 404 if missing; returns `{ok, webhook}`. |
+| DELETE | `/api/webhooks/<id>` | Atomic delete guard; 404/400/`{"ok":true}` per §4.2. |
+| POST | `/api/mcp/rotate-token` | Rotates MCP token; returns `{ok, token}`. |
+
+OpenAPI/redoc/OpenAPI schema routes shall be disabled on UI and intake apps. Error validation responses use FastAPI's JSON `detail`; no secrets are logged by handlers.
+
+---
+
+## 8. MCP Server
+
+The MCP listener shall expose a Streamable HTTP MCP server named “Event Monitor” with stateless HTTP and JSON responses at `/mcp`.
+
+Authentication:
+
+- `/mcp/<token>` or `/mcp/<token>/` with the current token succeeds and internally rewrites to `/mcp`.
+- `/mcp` or `/mcp/` with `Authorization: Bearer <token>` using constant-time comparison succeeds.
+- Any other request/header returns HTTP `401` with JSON `{"ok": false, "error": "unauthorized"}` before reaching MCP handling.
+- Empty/unreadable token file fails closed.
+
+Tools:
+
+- `list_events(q="", range_days=None, range_hours=None, webhook=None, page=1, page_size=50)` — newest first, 1-based page, page_size clamped 1–100, range_hours takes precedence, webhook exact name filter; `q` searches summary and subtitle only per §6.2 (and supports tokens).
+- `get_event(event_id)` — returns full event or raises `ValueError("Event <id> not found")`.
+- `list_webhooks()` — returns `{webhooks: [...]}`.
+- `create_webhook(name)` — trims; raises for empty or >80 chars.
+- `rotate_webhook(webhook_id)` — returns rotated webhook or raises not found.
+- `delete_webhook(webhook_id)` — atomic guard with existing error messages; returns `{"ok": true, "deleted_id": id}`.
+- `get_stats()` — returns version, retention days, event count, database byte size (including WAL/SHM if present), oldest/newest event timestamps.
+
+---
+
+## 9. User Interface
+
+### 9.1 Global layout and theme
+
+- Single-page app with top bar: brand “Event Monitor” and primary tabs **Events** / **Settings**.
+- Routes: events list (`./` with query params), event detail (`events/<id>`), settings (`settings`); navigation updates history/back button correctly.
+- Layout max width 1400px; flat cards with subtle borders; compact, fast, Home Assistant palette.
+- Light/dark theme follows parent Home Assistant theme when embedded (color-scheme/computed background luminance and design-token probing), observes parent theme mutations, and falls back to `prefers-color-scheme`; an inline pre-paint script sets the initial theme attribute to avoid flash. No in-app theme switch.
+- Accessibility: semantic headings/labels, visible focus styles, `aria-live` result announcements, combobox/listbox/search semantics, status/alert roles for errors, reduced-motion support, forced-colors focus outlines, touch targets ≥44px on coarse pointers, 16px search input on coarse pointers to avoid iOS zoom.
+- Mobile layout shall reflow without horizontal overflow at ~390px, wrapping search tags/input and restructuring row columns.
+- Data fetching uses TanStack Solid Query with 30s stale time, refetch on focus (window focus + visibility change) and reconnect, retry disabled; busy indicator after ~180ms when refetching with existing data; errors surfaced via toast and retry controls where available.
+
+### 9.2 Events list view
+
+- Header “Events”; toolbar with search bar and time range select (All time, Last hour, Last 24 hours, Last 7 days, Last 30 days; default Last 7 days). No Refresh button; Retry appears only on load errors.
+- Group rows show:
+  - type icon/badge (§5.4),
+  - summary, webhook tag (click toggles webhook filter; deterministic color by name/id; pressed state), resolved tag when resolved,
+  - subtitle (single line, ellipsis, title tooltip),
+  - 24-bucket trend mini-bars with expandable/popover legend showing occurrence buckets and counts,
+  - event count badge,
+  - relative last-seen time with full timestamp tooltip,
+  - Resolve / Unresolve action button (above row link; disabled while pending; updates toast and refetches).
+- Clicking a row navigates to its latest event detail; list preserves scroll position when returning.
+- Panels show table header, loading skeleton, error state with Retry, contextual empty states (§6.3), footer showing `Showing N of M groups` and updating indicator, pagination controls when needed.
+- Resolved rows visually muted and marked **Resolved**; resolved count logic follows §6.1.
+- List updates via server refetch and shows network/JSON/text/PetKit type icons as specified.
+
+### 9.3 Event detail view
+
+- Top navigation: back to Events, Previous/Next occurrence controls when the event's group has multiple occurrences (ordered oldest→newest; disabled at ends).
+- Heading: full summary; below it the event message (when present); meta line with webhook swatch/name, Event #id, content type, formatted received timestamp.
+- Heading right: occurrence sparkline for multi-event groups — last up to 10 non-empty 24-cycle buckets, equal-width bars with 2px gap, 48px high, intensity proportional to count, current bucket marker/clamped, accessible description.
+- Sidebar:
+  - **Details** card: Source IP, Size, and (multi-event groups) First seen / Last seen.
+  - **Network distribution** card when group has multiple events and network fields: per network field, top 3 values + expandable “Other” with count/percentage bars; compact Sentry-style.
+- Main column:
+  - **PetKit** card when PetKit fields exist (ordered rows from §5.3).
+  - **Network** card when network fields exist (ordered rows from §5.2 plus any extra keys).
+  - **Payload** card collapsed by default; header toggles open/closed with chevron and `aria-expanded`; controls appear only when open:
+    - JSON events: Table view (flattened two-column key/value, fixed layout, 34% key column, single-line ellipsis with title) or Raw payload view with syntax highlighting; toggle button Raw payload/Table.
+    - Non-JSON events: raw preformatted body.
+    - Copy body button available when not in table/raw view appropriate; copies pretty JSON or raw text.
+  - Payload collapsed resets when navigating to another event.
+- Error states show retry; document title includes event summary.
+
+### 9.4 Settings view
+
+- **Webhooks** card: each webhook shows identity color dot/name/event count, Rotate and Delete buttons, read-only URL input with Copy button. Delete is disabled for the last webhook with tooltip/hint explaining at least one must remain; delete requires confirmation and mentions events are kept. Create form with name input (maxlength 80) and Create button (Enter submits); hints state any content type up to 64 KB and URLs must remain private.
+- **Retention** card: days input min 7 max 3650, Save button; note cleanup runs hourly and older events are deleted; saves update stats.
+- **MCP server** card: read-only Streamable HTTP endpoint URL with Copy and Rotate buttons; hint that token is the credential.
+- **Storage** card: Events stored, Database size, Oldest event, Newest event.
+- **About** card: App, Version, UI (“HA ingress panel”), Storage path `/data/events.db`, Webhook port, MCP port.
+- Actions show success/error toasts; destructive actions require confirmation; errors render inline with Retry.
+
+### 9.5 URL generation and display
+
+- Generated webhook URL: `<base>/hook/<token>` where base is derived from `webhook_host` option or browser location. If `webhook_host` starts with `http://`/`https://` it is used as a complete base (trailing slashes removed) for both webhook and MCP URLs; otherwise the base is `http://<webhook_host or current hostname>:<port>`.
+- Generated MCP URL: `<base>/mcp/<mcp_token>`, using the same base rule with the MCP port 8100 when no complete base URL is configured.
+- Copying URLs uses Clipboard API with toast “Copied”; failure toast asks for manual copy.
+
+---
+
+## 10. Reliability, Security, and Data Integrity Invariants
+
+- Streaming intake shall enforce the 64 KiB limit before buffering beyond the limit; empty body and unknown token are rejected before insert.
+- All SQL values shall be parameterized; dynamic network field names shall come only from the fixed allowlist; LIKE patterns escape `%`, `_`, and `\\`.
+- `network`/`petkit` JSON access shall guard invalid JSON before calling JSON functions.
+- Deleting a webhook and enforcing the last-webhook invariant shall be atomic (`BEGIN IMMEDIATE`), with rollback on error and connection closure in `finally`.
+- MCP auth shall fail closed and use constant-time token comparison; MCP token rotation shall write owner-only files atomically (temp file + replace).
+- Event payload rendering shall escape untrusted HTML in JSON highlighting and text; no `eval`/raw HTML injection of payload content.
+- Migrations shall never fabricate `body_original`, never overwrite non-null `body_original`, and remain idempotent across restarts.
+- Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server.
+- Graceful shutdown shall stop all three HTTP servers and the retention worker on SIGTERM/SIGINT.
+- Group resolution is keyed by stable `(webhook_id or -1, summary)` and per group, not per event; new occurrences automatically reopen resolved groups.
+
+---
+
+## 11. Verification Requirements
+
+The repository shall include a runnable stdlib test suite covering at minimum:
+
+- Fresh initialization creates storage and default webhook/MCP token.
+- Intake validation (size, empty body, unknown token) and valid JSON/text event storage.
+- Network derivation at ingest, summary parity with backfilled rows, preservation of existing/non-dict network values, unrelated payloads not becoming network events, and network filtering/value listing.
+- Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases.
+- Atomic webhook deletion: not-found, last-webhook refusal, deletion with event detachment, and concurrent deletion leaving exactly one webhook.
+- Event grouping, search tokens (`status:`, `network:`), free-text summary/subtitle-only matching, resolve/unresolve/reopen behavior, and API/MCP auth as feasible.
+
+Frontend production build shall succeed (`npm run build` in `frontend/`), and Python modules shall compile cleanly. Behavior changes shall be verified before deployment; the specification shall remain synchronized with the implementation.
