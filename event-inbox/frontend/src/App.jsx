@@ -170,9 +170,11 @@ function statusPickerItems(currentStatus) {
     hint:
       value === currentStatus
         ? "✓ current"
-        : value === DEFAULT_STATUS
-          ? "default"
-          : "",
+        : value === "all"
+          ? "remove filter"
+          : value === DEFAULT_STATUS
+            ? "default"
+            : "",
     group: "Filter by status",
     optionId: optionIdFor("status", value),
   }));
@@ -225,10 +227,17 @@ function buildSearchAutocomplete(
   webhookNames,
   webhookState,
   currentWebhook,
-  recentSearches
+  recentSearches,
+  currentStatus = DEFAULT_STATUS
 ) {
   if (!value.trim()) {
     const items = [];
+    if (currentStatus === "all") {
+      for (const status of statusPickerItems(currentStatus)) {
+        if (status.status === "all") continue;
+        items.push({ ...status, group: "Filter by status" });
+      }
+    }
     if (webhookState === "ready") {
       items.push(...webhookPickerItems(webhookNames, currentWebhook));
     }
@@ -875,7 +884,8 @@ function EventsView(props) {
       webhookNames(),
       webhookState(),
       props.webhook(),
-      recentSearches()
+      recentSearches(),
+      props.status()
     )
   );
   const pickerAuto = createMemo(() => {
@@ -1179,6 +1189,15 @@ function EventsView(props) {
 
   function removeWebhook() {
     props.setWebhook("");
+    props.setPage(1);
+    setTokenError("");
+    closeMenus();
+    focusInput();
+  }
+
+  function removeStatusFilter() {
+    flushNext = true;
+    props.setStatus("all");
     props.setPage(1);
     setTokenError("");
     closeMenus();
@@ -1535,8 +1554,18 @@ function EventsView(props) {
   }
 
   function focusSearch(event) {
-    if (event.target.closest(".search-token, .search-suggest")) return;
+    if (
+      event.target.closest(
+        ".search-token, .search-suggest, .search-clear, .search-reset"
+      )
+    ) {
+      return;
+    }
     searchInput?.focus();
+    if (!suggestOpen() && !pickerOpen()) {
+      setSuggestIndex(-1);
+      setSuggestOpen(true);
+    }
   }
 
   return (
@@ -1592,38 +1621,61 @@ function EventsView(props) {
             onFocus={onSearchFocus}
             onFocusOut={onSearchFocusOut}
           />
-          <span
-            class="search-token status-pill"
-            classList={{ resolved: props.status() === "resolved", all: props.status() === "all" }}
-            title={`Status: ${STATUS_LABELS[props.status()]}`}
-          >
-            <button
-              type="button"
-              class="search-pill-btn"
-              aria-haspopup="listbox"
-              aria-expanded={pickerKind() === "status"}
-              aria-label={`Change status filter, currently ${STATUS_LABELS[props.status()]}`}
-              onClick={openStatusPicker}
+          <Show when={props.status() !== "all"}>
+            <span
+              class="search-token status-pill"
+              classList={{ resolved: props.status() === "resolved" }}
+              title={`Status: ${STATUS_LABELS[props.status()]}`}
             >
-              <span class="search-pill-dot" aria-hidden="true" />
-              <span class="search-token-value">
-                {STATUS_LABELS[props.status()]}
-              </span>
-              <svg
-                width="10"
-                height="10"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.4"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
+              <button
+                type="button"
+                class="search-pill-btn"
+                aria-haspopup="listbox"
+                aria-expanded={pickerKind() === "status"}
+                aria-label={`Change status filter, currently ${STATUS_LABELS[props.status()]}`}
+                onClick={openStatusPicker}
               >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
-          </span>
+                <span class="search-pill-dot" aria-hidden="true" />
+                <span class="search-token-value">
+                  {STATUS_LABELS[props.status()]}
+                </span>
+                <svg
+                  width="10"
+                  height="10"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="search-token-remove"
+                aria-label={`Remove status filter ${STATUS_LABELS[props.status()]}`}
+                title="Remove status filter"
+                onClick={removeStatusFilter}
+              >
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              </button>
+            </span>
+          </Show>
           <Show when={props.webhook()}>
             <span
               class="search-token webhook-pill"

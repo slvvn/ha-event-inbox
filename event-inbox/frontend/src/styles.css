@@ -283,12 +283,6 @@ a:hover {
 .status-pill.resolved .search-pill-dot {
   background: var(--ok-ink);
 }
-.status-pill.all {
-  color: var(--muted);
-}
-.status-pill.all .search-pill-dot {
-  background: var(--faint);
-}
 .search-token {
   order: 1;
   flex: 0 1 auto;
