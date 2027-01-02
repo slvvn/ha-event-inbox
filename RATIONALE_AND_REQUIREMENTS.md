@@ -45,7 +45,7 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 
 **Included:**
 
-- Generic webhook intake, named webhook endpoints, URL token rotation, and deletion.
+- Generic webhook intake, named webhook endpoints, URL token rotation, and deactivation/deletion.
 - Local event storage with configurable retention.
 - Event grouping by webhook identity and derived summary.
 - Free-text, status, webhook, network-field, and time-range filtering.
@@ -134,11 +134,11 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 - `summary` text and `subtitle` text used for grouping/display.
 - `webhook_id` nullable integer referencing the receiving webhook.
 
-**`webhooks`** shall store `id`, unique `name`, unique secret `token`, and `created_at`.
+**`webhooks`** shall store `id`, `name`, unique secret `token`, `created_at`, and nullable `deleted_at`. Active webhooks are rows with `deleted_at IS NULL`; deletion sets `deleted_at` to a UTC ISO-8601 timestamp and retains the row so events keep their webhook attribution and display name. Webhook names need not be unique and may be reused after deletion; webhooks are identified by `id`.
 
 **`settings`** shall be a key/value table for persisted settings and one-shot migration markers.
 
-**`group_resolutions`** shall store `(webhook_key, summary)` primary key, `resolved_at`, and `resolved_upto` (the highest event id covered by resolution). `webhook_key = -1` represents events whose webhook was deleted/detached.
+**`group_resolutions`** shall store `(webhook_key, summary)` primary key, `resolved_at`, and `resolved_upto` (the highest event id covered by resolution). `webhook_key = -1` represents legacy events with no webhook attribution (`webhook_id IS NULL`); deleted webhooks keep their id as the group key.
 
 Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`/summary, and event webhook ownership.
 
@@ -152,6 +152,8 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
   - Before rewriting a pre-existing row's `body_text`/`body_json`, the pre-rewrite body text shall be captured in `body_original` when that column is empty.
   - Rows in databases that already passed a migration shall not have historical data fabricated.
   - Missing `network` objects shall be backfilled from `parameters` for legacy rows without overwriting existing values.
+- Existing databases shall gain missing schema columns, including `webhooks.deleted_at`, through idempotent `ALTER TABLE` upgrades on startup.
+- Deleting a webhook shall only set `webhooks.deleted_at`; events shall retain their `webhook_id`, and event/group queries shall continue to resolve the deleted webhook's name for display and attribution.
 - Retention deletion shall remove expired events; it need not rewrite `group_resolutions`.
 
 ---
@@ -162,7 +164,7 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
 
 `POST /hook/<token>` on the intake listener shall:
 
-1. Look up the webhook by exact token. Unknown/empty token returns HTTP `404` with JSON `{"ok": false, "error": "not found"}`.
+1. Look up the webhook by exact token among active webhooks (`deleted_at IS NULL`). Unknown/empty tokens and tokens belonging to deleted webhooks return HTTP `404` with JSON `{"ok": false, "error": "not found"}`.
 2. Stream/read the body with a hard limit of 65,536 bytes inclusive. Exceeding the limit returns HTTP `413` with `{"ok": false, "error": "payload too large (max 64 KB)"}`.
 3. Reject an empty body with HTTP `400` and `{"ok": false, "error": "empty body"}`.
 4. Record `content_type` from the request header, defaulting to `application/octet-stream`.
@@ -173,14 +175,14 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
 
 ### 4.2 Webhook management semantics
 
-- Creating a webhook requires a trimmed non-empty name of 1–80 characters and generates a random token (`secrets.token_urlsafe(32)` or equivalent ≥32 URL-safe characters).
-- Webhook list items shall include `id`, `name`, `token`, `created_at`, `event_count`, and `last_received_at` (null if none).
-- Rotating a webhook token shall replace the token immediately so the old URL stops working; rotating a missing id returns not found.
-- Deleting a webhook shall atomically verify existence, enforce that at least one webhook remains, detach existing events (`webhook_id = NULL`), and delete the webhook in one SQLite write transaction. Statuses map to:
-  - missing → HTTP `404` `"Webhook not found"` / MCP `ValueError("Webhook <id> not found")`
-  - last webhook → HTTP `400` `"Keep at least one webhook"` / MCP `ValueError("Keep at least one webhook")`
+- Creating a webhook requires a trimmed non-empty name of 1–80 characters and generates a random token (`secrets.token_urlsafe(32)` or equivalent ≥32 URL-safe characters). Names may repeat and may be reused after deletion; each webhook is identified by `id`.
+- Webhook list items shall include `id`, `name`, `token`, `created_at`, `event_count`, and `last_received_at` (null if none) and shall include only active webhooks.
+- Rotating a webhook token shall replace the token immediately so the old URL stops working; rotating a missing or deleted id returns not found.
+- Deleting a webhook shall atomically verify that the target is an active webhook, enforce that at least one active webhook remains, mark it deleted by setting `deleted_at` to the current UTC timestamp, and keep existing events attributed to its `webhook_id` in one SQLite write transaction. Deleted webhooks retain their row and name for event/group display, immediately stop accepting intake, and are excluded from active lists, counts, and token rotation. Statuses map to:
+  - missing or already deleted → HTTP `404` `"Webhook not found"` / MCP `ValueError("Webhook <id> not found")`
+  - last active webhook → HTTP `400` `"Keep at least one webhook"` / MCP `ValueError("Keep at least one webhook")`
   - success → HTTP `{"ok": true}` / MCP `{"ok": true, "deleted_id": <id>}`
-- Concurrent delete attempts shall never leave zero webhooks.
+- Concurrent delete attempts shall never leave zero active webhooks.
 - Rotating the MCP token shall write a new random token atomically to the token file with `0600` permissions; the old token shall immediately stop authenticating.
 
 ---
@@ -313,7 +315,7 @@ Event list rows shall classify groups by latest matching event in this priority:
 
 ### 6.1 Grouping
 
-- Events shall be grouped by the pair `(webhook_key, summary)` where `webhook_key` is the event's `webhook_id` or `-1` when detached.
+- Events shall be grouped by the pair `(webhook_key, summary)` where `webhook_key` is the event's `webhook_id` or `-1` for legacy events with no webhook attribution. Deleted webhooks retain their id, so their groups, names, and history remain intact and distinct from other webhooks that share a name.
 - A group's displayed counts, first/last seen, and trend histogram shall be computed over the events matching the active query, filters, and time range.
 - Groups shall be ordered by latest matching event time descending, then latest event id descending.
 - Each group shall include a 24-bucket histogram over the active time range (or from the earliest matching event, clamped to at least a one-hour window when range is All time).
@@ -335,7 +337,7 @@ The query string `q` shall support the tokens below. `status:` tokens shall appl
   - Supported keys are the 19 predefined keys from §5.2.
   - Invalid/unknown keys are ignored by the backend parser and remain free text; the UI validates and rejects unknown keys/dangling tokens before committing.
 - Free text: remaining whitespace-separated terms; each term must match (AND, case-insensitive substring, SQL LIKE with `%`/`_` escaped) either `summary` or `subtitle`. Free text shall not search payload body, source IP, content type, or webhook name.
-- Webhook filtering is a separate exact case-insensitive name match; `summary` filtering is an exact match for internal group loading.
+- Webhook filtering is a separate exact case-insensitive name match; `summary` filtering is an exact match for internal group loading. Event-level listing also supports exact `webhook_id` filtering: a positive id selects events attributed to that webhook (including a deleted webhook), `-1` selects legacy events with no webhook (`webhook_id IS NULL`), and omission applies no webhook-id filter.
 
 Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates legacy aliases `hour`/`1hour` for one hour. Range filters on `received_at >= cutoff`.
 
@@ -363,7 +365,7 @@ Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates leg
 ### 6.4 API list shapes
 
 - `/api/groups` returns `items`, `total`, `page`, `page_size`, `total_pages`, `histogram_start`, `histogram_end`, `status`, `status_counts`; each group item includes summary, webhook id/name, event_count, first_seen, last_seen, latest_event_id, latest subtitle/content_type/source_ip, `is_network`, `is_petkit`, `is_resolved`, `resolved_at`, and 24-element histogram.
-- `/api/events` returns `items`, `total`, `page`, `page_size`, `total_pages`; items include event metadata plus `webhook_name`, optional `is_json`/`body_json` when `include_body=1`. Pagination is 1-based; page size is clamped 1–100.
+- `/api/events` returns `items`, `total`, `page`, `page_size`, `total_pages`; items include event metadata plus `webhook_name`, optional `is_json`/`body_json` when `include_body=1`. Pagination is 1-based; page size is clamped 1–100. Event detail group history is loaded via exact `webhook_id` (or `-1` when null) plus exact `summary`, not by webhook name.
 
 ---
 
@@ -375,7 +377,7 @@ All UI/API endpoints shall be served on the UI listener and require Home Assista
 |---|---|---|
 | GET | `/` and SPA routes (`/events/<id>`, `/settings`, etc.) | Serve the SPA with base href from `X-Ingress-Path`; API/assets paths are never SPA fallbacks. Unknown `/api/...` and `/assets/...` return 404. |
 | GET | `/healthz` | `{"ok": true}` (also on intake listener). |
-| GET | `/api/events` | Params `q`, `range`, `webhook`, `summary`, `page`, `page_size`, `include_body`; see §6.4. |
+| GET | `/api/events` | Params `q`, `range`, `webhook`, `webhook_id` (positive id, `-1` = events with null `webhook_id`, omitted = all), `summary`, `page`, `page_size`, `include_body`; see §6.4. |
 | GET | `/api/groups` | Params `q`, `range`, `webhook`, `status` (default unresolved; validates `unresolved|resolved|all`), `page`, `page_size`; see §6.4. |
 | GET | `/api/network/values` | Params `key`, `range`, `webhook`; returns `{key, values:[{value,count}]}` for valid network keys, sorted count desc then value, capped at 50. |
 | GET | `/api/events/<id>` | Full event metadata plus `body_json`, `body_text`, `webhook_name`; 404 if missing. |
@@ -388,7 +390,7 @@ All UI/API endpoints shall be served on the UI listener and require Home Assista
 | GET | `/api/webhooks` | Returns `{webhooks:[...]}`. |
 | POST | `/api/webhooks` | Body `{name}` 1–80 chars trimmed non-empty; returns `{ok, webhook}`; 400 if blank. |
 | POST | `/api/webhooks/<id>/rotate` | Rotates token; 404 if missing; returns `{ok, webhook}`. |
-| DELETE | `/api/webhooks/<id>` | Atomic delete guard; 404/400/`{"ok":true}` per §4.2. |
+| DELETE | `/api/webhooks/<id>` | Atomic soft-delete guard (`deleted_at`), preserving event attribution; 404/400/`{"ok":true}` per §4.2. |
 | POST | `/api/mcp/rotate-token` | Rotates MCP token; returns `{ok, token}`. |
 
 OpenAPI/redoc/OpenAPI schema routes shall be disabled on UI and intake apps. Error validation responses use FastAPI's JSON `detail`; no secrets are logged by handlers.
@@ -448,7 +450,7 @@ Tools:
 
 ### 9.3 Event detail view
 
-- Top navigation: back to Events, Previous/Next occurrence controls when the event's group has multiple occurrences (ordered oldest→newest; disabled at ends).
+- Top navigation: back to Events, Previous/Next occurrence controls when the event's group has multiple occurrences (ordered oldest→newest; disabled at ends). Group occurrences are loaded by the event's stable `webhook_id` (or `-1` when null) plus exact `summary`, so duplicate webhook names do not mix groups and deleted webhooks still resolve their history.
 - Heading: full summary; below it the event message (when present); meta line with webhook swatch/name, Event #id, content type, formatted received timestamp.
 - Heading right: occurrence sparkline for multi-event groups — last up to 10 non-empty 24-cycle buckets, equal-width bars with 2px gap, 48px high, intensity proportional to count, current bucket marker/clamped, accessible description.
 - Sidebar:
@@ -466,7 +468,7 @@ Tools:
 
 ### 9.4 Settings view
 
-- **Webhooks** card: each webhook shows identity color dot/name/event count, Rotate and Delete buttons, read-only URL input with Copy button. Delete is disabled for the last webhook with tooltip/hint explaining at least one must remain; delete requires confirmation and mentions events are kept. Create form with name input (maxlength 80) and Create button (Enter submits); hints state any content type up to 64 KB and URLs must remain private.
+- **Webhooks** card: each active webhook shows identity color dot/name/event count, Rotate and Delete buttons, read-only URL input with Copy button. Delete is disabled for the last active webhook with tooltip/hint explaining at least one must remain; delete requires confirmation noting existing events are kept. Create form with name input (maxlength 80) and Create button (Enter submits); hints state any content type up to 64 KB and URLs must remain private.
 - **Retention** card: days input min 7 max 3650, Save button; note cleanup runs hourly and older events are deleted; saves update stats.
 - **MCP server** card: read-only Streamable HTTP endpoint URL with Copy and Rotate buttons; hint that token is the credential.
 - **Storage** card: Events stored, Database size, Oldest event, Newest event.
@@ -486,7 +488,7 @@ Tools:
 - Streaming intake shall enforce the 64 KiB limit before buffering beyond the limit; empty body and unknown token are rejected before insert.
 - All SQL values shall be parameterized; dynamic network field names shall come only from the fixed allowlist; LIKE patterns escape `%`, `_`, and `\\`.
 - `network`/`petkit` JSON access shall guard invalid JSON before calling JSON functions.
-- Deleting a webhook and enforcing the last-webhook invariant shall be atomic (`BEGIN IMMEDIATE`), with rollback on error and connection closure in `finally`.
+- Deleting a webhook and enforcing the last-active-webhook invariant shall be atomic (`BEGIN IMMEDIATE`), with rollback on error and connection closure in `finally`; deletion shall soft-delete via `deleted_at` and preserve event `webhook_id`/name attribution. Deleted webhook tokens shall be rejected by intake and token rotation, and deleted webhooks shall be excluded from active lists and counts.
 - MCP auth shall fail closed and use constant-time token comparison; MCP token rotation shall write owner-only files atomically (temp file + replace).
 - Event payload rendering shall escape untrusted HTML in JSON highlighting and text; no `eval`/raw HTML injection of payload content.
 - Migrations shall never fabricate `body_original`, never overwrite non-null `body_original`, and remain idempotent across restarts.
@@ -504,7 +506,7 @@ The repository shall include a runnable stdlib test suite covering at minimum:
 - Intake validation (size, empty body, unknown token) and valid JSON/text event storage.
 - Network derivation at ingest, summary parity with backfilled rows, preservation of existing/non-dict network values, unrelated payloads not becoming network events, and network filtering/value listing.
 - Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases.
-- Atomic webhook deletion: not-found, last-webhook refusal, deletion with event detachment, and concurrent deletion leaving exactly one webhook.
-- Event grouping, search tokens (`status:`, `network:`), free-text summary/subtitle-only matching, resolve/unresolve/reopen behavior, and API/MCP auth as feasible.
+- Atomic webhook soft deletion: not-found (including already deleted), last-webhook refusal, deletion preserving event `webhook_id` and display name, deleted webhook exclusion from active lists/counts and token lookup/rotation, schema upgrade adding `deleted_at`, and concurrent deletion leaving exactly one active webhook.
+- Event grouping, search tokens (`status:`, `network:`), free-text summary/subtitle-only matching, event `webhook_id` filtering (positive id, `-1` for null legacy events, omitted for all), group history isolation for duplicate webhook names and soft-deleted webhooks, resolve/unresolve/reopen behavior, and API/MCP auth as feasible.
 
 Frontend production build shall succeed (`npm run build` in `frontend/`), and Python modules shall compile cleanly. Behavior changes shall be verified before deployment; the specification shall remain synchronized with the implementation.

@@ -2503,7 +2503,7 @@ function EventDetail(props) {
     let total = 0;
     for (let page = 1; page <= 1000; page++) {
       const res = await api.events({
-        webhook: data.webhook_name || "",
+        webhook_id: data.webhook_id ?? -1,
         summary: data.summary,
         page,
         pageSize: 100,
@@ -2528,7 +2528,7 @@ function EventDetail(props) {
     return {
       queryKey: [
         "event-group",
-        data?.webhook_name || "",
+        data?.webhook_id ?? -1,
         data?.summary || "",
       ],
       queryFn: () => loadGroupEvents(data),

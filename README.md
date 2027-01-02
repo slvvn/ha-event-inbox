@@ -99,7 +99,8 @@ Tools:
 - `list_webhooks()`
 - `create_webhook(name)`
 - `rotate_webhook(webhook_id)`
-- `delete_webhook(webhook_id)` — at least one webhook must remain
+- `delete_webhook(webhook_id)` — deactivates the webhook while keeping event
+  attribution; at least one active webhook must remain
 - `get_stats()` — version, retention, event count, database size, oldest/newest
   event timestamps
 
@@ -111,7 +112,8 @@ the intake listener (port `8099`).
 - `POST /hook/<token>` — generic intake; returns `202` with `event_id`
 - `GET /healthz` — health check (also on intake listener)
 - `GET /api/events` — params `q` (free text + `network:` tokens; no `status:`
-  parsing), `range`, `webhook`, `summary`, `page`, `page_size`, `include_body`
+  parsing), `range`, `webhook`, `webhook_id` (positive id; `-1` for legacy
+  events without a webhook), `summary`, `page`, `page_size`, `include_body`
   (adds `is_json`/`body_json` to items)
 - `GET /api/groups` — params `q` (free text + `network:` tokens + group-level
   `status:` tokens), `range`, `webhook`, `status`

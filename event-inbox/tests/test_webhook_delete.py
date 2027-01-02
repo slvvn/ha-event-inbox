@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -68,19 +69,94 @@ class WebhookDeleteTest(unittest.TestCase):
         self.assertIsNotNone(db.get_webhook(default_id))
         self.assertEqual(db.count_webhooks(), 1)
 
-    def test_deleting_one_of_two_detaches_events(self) -> None:
+    def test_deleting_one_of_two_preserves_event_attribution(self) -> None:
         second = db.create_webhook("Second")
         second_id = int(second["id"])
+        second_token = second["token"]
         event_id = self._event_for(second_id)
 
         status = db.delete_webhook(second_id)
         self.assertEqual(status, "deleted")
         self.assertIsNone(db.get_webhook(second_id))
         self.assertEqual(db.count_webhooks(), 1)
+        self.assertEqual(db.delete_webhook(second_id), "not_found")
+        self.assertIsNone(db.rotate_webhook_token(second_id))
+        self.assertIsNone(db.get_webhook_by_token(second_token))
+        self.assertNotIn(second_id, [int(item["id"]) for item in db.list_webhooks()])
 
         event = db.get_event(event_id)
         self.assertIsNotNone(event)
-        self.assertIsNone(event["webhook_id"])
+        self.assertEqual(event["webhook_id"], second_id)
+        self.assertEqual(event["webhook_name"], "Second")
+
+        listed = db.list_events(webhook_id=second_id, summary=event["summary"])
+        self.assertEqual([item["id"] for item in listed["items"]], [event_id])
+        self.assertEqual(listed["items"][0]["webhook_name"], "Second")
+
+        groups = db.list_groups(status="all")
+        self.assertEqual(groups["total"], 1)
+        self.assertEqual(groups["items"][0]["webhook_id"], second_id)
+        self.assertEqual(groups["items"][0]["webhook_name"], "Second")
+
+    def test_existing_webhooks_table_gains_deleted_at_column(self) -> None:
+        legacy_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(legacy_dir.cleanup)
+        db.DATA_DIR = legacy_dir.name
+        db.DB_PATH = os.path.join(legacy_dir.name, "events.db")
+        db.LEGACY_TOKEN_PATH = os.path.join(legacy_dir.name, "webhook_token")
+        db.MCP_TOKEN_PATH = os.path.join(legacy_dir.name, "mcp_token")
+        db.OPTIONS_PATH = os.path.join(legacy_dir.name, "options.json")
+        conn = sqlite3.connect(db.DB_PATH)
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    received_at TEXT NOT NULL,
+                    source_ip TEXT,
+                    content_type TEXT,
+                    size_bytes INTEGER NOT NULL,
+                    body_text TEXT NOT NULL,
+                    body_json TEXT,
+                    body_original TEXT,
+                    summary TEXT NOT NULL,
+                    subtitle TEXT,
+                    group_key TEXT,
+                    webhook_id INTEGER
+                );
+                CREATE TABLE webhooks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    token TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE group_resolutions (
+                    webhook_key INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    resolved_at TEXT NOT NULL,
+                    resolved_upto INTEGER NOT NULL,
+                    PRIMARY KEY (webhook_key, summary)
+                );
+                INSERT INTO webhooks(name, token, created_at)
+                VALUES ('Existing', 'legacy-token-value', '2027-01-01T00:00:00.000Z');
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        db.init_db()
+        with db._db() as conn:
+            columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(webhooks)").fetchall()
+            }
+        self.assertIn("deleted_at", columns)
+        self.assertEqual([item["name"] for item in db.list_webhooks()], ["Existing"])
 
     def test_concurrent_delete_leaves_exactly_one_webhook(self) -> None:
         second = db.create_webhook("Second")

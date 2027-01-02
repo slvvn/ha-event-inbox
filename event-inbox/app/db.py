@@ -97,7 +97,11 @@ def _migrate_webhooks(conn: sqlite3.Connection) -> None:
     if _get_setting(conn, "webhooks_migrated") == "1":
         return
 
-    count = int(conn.execute("SELECT COUNT(*) AS c FROM webhooks").fetchone()["c"])
+    count = int(
+        conn.execute(
+            "SELECT COUNT(*) AS c FROM webhooks WHERE deleted_at IS NULL"
+        ).fetchone()["c"]
+    )
     if count == 0:
         legacy = _read_legacy_token()
         token = legacy if len(legacy) >= 32 else new_token()
@@ -107,7 +111,9 @@ def _migrate_webhooks(conn: sqlite3.Connection) -> None:
         )
         default_id = int(cur.lastrowid)
     else:
-        row = conn.execute("SELECT id FROM webhooks ORDER BY id LIMIT 1").fetchone()
+        row = conn.execute(
+            "SELECT id FROM webhooks WHERE deleted_at IS NULL ORDER BY id LIMIT 1"
+        ).fetchone()
         default_id = int(row["id"]) if row is not None else None
 
     if default_id is not None:
@@ -333,7 +339,8 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 token TEXT NOT NULL UNIQUE,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                deleted_at TEXT
             );
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
@@ -359,6 +366,12 @@ def init_db() -> None:
             conn.execute("ALTER TABLE events ADD COLUMN webhook_id INTEGER")
         if "body_original" not in columns:
             conn.execute("ALTER TABLE events ADD COLUMN body_original TEXT")
+        webhook_columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(webhooks)").fetchall()
+        }
+        if "deleted_at" not in webhook_columns:
+            conn.execute("ALTER TABLE webhooks ADD COLUMN deleted_at TEXT")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_events_webhook_id ON events(webhook_id)"
         )
@@ -423,6 +436,7 @@ def list_webhooks() -> list[dict[str, Any]]:
                    MAX(e.received_at) AS last_received_at
             FROM webhooks w
             LEFT JOIN events e ON e.webhook_id = w.id
+            WHERE w.deleted_at IS NULL
             GROUP BY w.id
             ORDER BY w.id
             """
@@ -439,7 +453,7 @@ def get_webhook(webhook_id: int) -> dict[str, Any] | None:
                    MAX(e.received_at) AS last_received_at
             FROM webhooks w
             LEFT JOIN events e ON e.webhook_id = w.id
-            WHERE w.id = ?
+            WHERE w.id = ? AND w.deleted_at IS NULL
             GROUP BY w.id
             """,
             (webhook_id,),
@@ -452,7 +466,8 @@ def get_webhook_by_token(token: str) -> dict[str, Any] | None:
         return None
     with _db() as conn:
         row = conn.execute(
-            "SELECT id, name, token, created_at FROM webhooks WHERE token = ?",
+            "SELECT id, name, token, created_at FROM webhooks "
+            "WHERE token = ? AND deleted_at IS NULL",
             (token,),
         ).fetchone()
     return dict(row) if row is not None else None
@@ -475,7 +490,7 @@ def rotate_webhook_token(webhook_id: int) -> dict[str, Any] | None:
     token = new_token()
     with _db() as conn:
         cur = conn.execute(
-            "UPDATE webhooks SET token = ? WHERE id = ?",
+            "UPDATE webhooks SET token = ? WHERE id = ? AND deleted_at IS NULL",
             (token, webhook_id),
         )
         if cur.rowcount == 0:
@@ -484,28 +499,31 @@ def rotate_webhook_token(webhook_id: int) -> dict[str, Any] | None:
 
 
 def delete_webhook(webhook_id: int) -> str:
-    """Atomically delete a webhook, keeping at least one webhook configured.
+    """Atomically deactivate a webhook, keeping at least one active webhook.
 
-    Returns "deleted", "not_found", or "last_webhook".
+    Events keep their webhook_id and resolved webhook name. Returns "deleted",
+    "not_found", or "last_webhook".
     """
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         exists = conn.execute(
-            "SELECT 1 FROM webhooks WHERE id = ?", (webhook_id,)
+            "SELECT 1 FROM webhooks WHERE id = ? AND deleted_at IS NULL",
+            (webhook_id,),
         ).fetchone()
         if exists is None:
             conn.rollback()
             return "not_found"
-        count = conn.execute("SELECT COUNT(*) AS c FROM webhooks").fetchone()["c"]
+        count = conn.execute(
+            "SELECT COUNT(*) AS c FROM webhooks WHERE deleted_at IS NULL"
+        ).fetchone()["c"]
         if int(count) <= 1:
             conn.rollback()
             return "last_webhook"
         conn.execute(
-            "UPDATE events SET webhook_id = NULL WHERE webhook_id = ?",
-            (webhook_id,),
+            "UPDATE webhooks SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+            (now_utc(), webhook_id),
         )
-        conn.execute("DELETE FROM webhooks WHERE id = ?", (webhook_id,))
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -517,13 +535,17 @@ def delete_webhook(webhook_id: int) -> str:
 
 def count_webhooks() -> int:
     with _db() as conn:
-        row = conn.execute("SELECT COUNT(*) AS c FROM webhooks").fetchone()
+        row = conn.execute(
+            "SELECT COUNT(*) AS c FROM webhooks WHERE deleted_at IS NULL"
+        ).fetchone()
     return int(row["c"])
 
 
 def default_webhook_id() -> int | None:
     with _db() as conn:
-        row = conn.execute("SELECT id FROM webhooks ORDER BY id LIMIT 1").fetchone()
+        row = conn.execute(
+            "SELECT id FROM webhooks WHERE deleted_at IS NULL ORDER BY id LIMIT 1"
+        ).fetchone()
     return int(row["id"]) if row is not None else None
 
 
@@ -653,6 +675,7 @@ def _event_filters(
     hours: int | None = None,
     webhook: str | None = None,
     summary: str | None = None,
+    webhook_id: int | None = None,
 ) -> tuple[str, list[Any]]:
     where: list[str] = []
     params: list[Any] = []
@@ -673,6 +696,13 @@ def _event_filters(
     if webhook_name:
         where.append("lower(coalesce(w.name, '')) = lower(?)")
         params.append(webhook_name)
+
+    if webhook_id is not None:
+        if int(webhook_id) == -1:
+            where.append("e.webhook_id IS NULL")
+        elif int(webhook_id) > 0:
+            where.append("e.webhook_id = ?")
+            params.append(int(webhook_id))
 
     title = (summary or "").strip()
     if title:
@@ -712,11 +742,14 @@ def list_events(
     page_size: int = PAGE_SIZE,
     webhook: str | None = None,
     summary: str | None = None,
+    webhook_id: int | None = None,
     include_body: bool = False,
 ) -> dict[str, Any]:
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
-    where_sql, params = _event_filters(q, days, hours, webhook, summary)
+    where_sql, params = _event_filters(
+        q, days, hours, webhook, summary, webhook_id
+    )
     from_sql = (
         "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
     )
