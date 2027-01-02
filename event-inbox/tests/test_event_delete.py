@@ -168,8 +168,8 @@ class EventDeleteTest(unittest.TestCase):
         self.assertEqual(db.get_stats()["events"], 1)
         post = self.client.post(f"/api/events/{event_id}/resolve")
         delete = self.client.delete(f"/api/events/{event_id}/resolve")
-        self.assertNotEqual(post.status_code, 200)
-        self.assertNotEqual(delete.status_code, 200)
+        self.assertIn(post.status_code, (404, 405))
+        self.assertIn(delete.status_code, (404, 405))
         self.assertIsNotNone(db.get_event(event_id))
 
 
