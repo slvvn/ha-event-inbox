@@ -9,11 +9,12 @@ the history in a fast, Sentry-like UI.
 - **Multiple webhooks:** create separate named URLs/tokens in Settings (e.g.
   UniFi alarms, backups, scripts); each event records which webhook received it
 - **Grouping:** repeated events are grouped by webhook and summary with trend,
-  count, and last-seen columns; every group is shown normally.
+  count, and last-seen columns; every group is shown normally. Overview rows
+  do not show webhook badges; webhook attribution appears on event detail.
 - **Search & filters:** filter by webhook, time range, and structured network
   fields; free text matches group summary and subtitle only. The search bar
   uses filter tags with autocomplete for webhook names, network keys, and
-  observed network values.
+  observed network values (including `webhook:` filtering).
 - **Event detail & deletion:** inspect the payload, group history, and network
   distribution for an event, and delete just that single occurrence from its
   detail page after confirmation.

@@ -621,53 +621,6 @@ input.control:focus {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.webhook-tag {
-  position: relative;
-  z-index: 2;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  max-width: min(160px, 40vw);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: color-mix(in srgb, var(--tag-color, var(--accent-ink)) 40%, var(--text));
-  background: color-mix(
-    in srgb,
-    var(--tag-color, var(--accent-ink)) 16%,
-    transparent
-  );
-  border: 0;
-  border-radius: 4px;
-  padding: 2px 7px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.webhook-tag:hover {
-  background: color-mix(
-    in srgb,
-    var(--tag-color, var(--accent-ink)) 22%,
-    transparent
-  );
-}
-.webhook-tag.active {
-  font-weight: 700;
-  background: color-mix(
-    in srgb,
-    var(--tag-color, var(--accent-ink)) 28%,
-    transparent
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--tag-color, var(--accent-ink)) 55%, var(--text));
-}
-.webhook-tag:focus-visible {
-  outline: 2px solid var(--accent-ink);
-  outline-offset: 1px;
-}
 .row-sub {
   color: var(--muted);
   font-size: 12.5px;
@@ -1785,10 +1738,6 @@ pre.code {
   .search-clear {
     width: 44px;
     height: 44px;
-  }
-  .webhook-tag {
-    min-height: 36px;
-    padding: 6px 9px;
   }
   .trend-summary {
     min-height: 32px;

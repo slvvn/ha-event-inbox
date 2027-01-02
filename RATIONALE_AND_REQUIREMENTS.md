@@ -433,7 +433,7 @@ Tools:
 - Header “Events”; toolbar with search bar and time range select (All time, Last hour, Last 24 hours, Last 7 days, Last 30 days; default Last 7 days). The search bar parses typed tokens client-side into tags and requests the API with free-text `q` and structured `network_filters` per §6.2–§6.3. No Refresh button; Retry appears only on load errors.
 - Group rows show:
   - type icon/badge (§5.4),
-  - summary, webhook tag (click toggles webhook filter; deterministic color by name/id; pressed state),
+  - summary (overview rows do not show webhook badges; webhook filtering is available through the search bar `webhook:` token and filter picker),
   - subtitle (single line, ellipsis, title tooltip),
   - 24-bucket trend mini-bars with expandable/popover legend showing occurrence buckets and counts,
   - event count badge,

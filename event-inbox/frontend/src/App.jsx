@@ -1274,11 +1274,6 @@ function EventsView(props) {
 
   let searchInput;
 
-  function filterWebhook(name) {
-    props.setWebhook(props.webhook() === name ? "" : name);
-    props.setPage(1);
-  }
-
   function focusInput() {
     suppressFocusMenu = true;
     searchInput?.focus();
@@ -2069,21 +2064,6 @@ function EventsView(props) {
                         <div class="row-title">
                           <div class="row-summary-line">
                             <span class="row-summary">{group.summary}</span>
-                            <Show when={group.webhook_name}>
-                              <button
-                                type="button"
-                                class="webhook-tag"
-                                classList={{
-                                  active: props.webhook() === group.webhook_name,
-                                }}
-                                style={`--tag-color:${webhookColor(group.webhook_name, group.webhook_id)}`}
-                                title={`Filter by ${group.webhook_name}`}
-                                aria-pressed={props.webhook() === group.webhook_name}
-                                onClick={() => filterWebhook(group.webhook_name)}
-                              >
-                                {group.webhook_name}
-                              </button>
-                            </Show>
                           </div>
                           <div class="row-sub">{group.subtitle || ""}</div>
                         </div>
