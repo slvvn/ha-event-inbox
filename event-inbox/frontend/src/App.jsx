@@ -14,6 +14,7 @@ import {
   detectHostTheme,
   extractMessage,
   extractNetworkFields,
+  extractPetkitFields,
   flattenPayload,
   fmtBytes,
   fmtBucketRange,
@@ -739,6 +740,18 @@ function ChevronRightIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="m9 18 6-6-6-6" />
+    </svg>
+  );
+}
+
+function PetKitIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="6" cy="9" r="2" />
+      <circle cx="10" cy="5" r="2" />
+      <circle cx="14" cy="5" r="2" />
+      <circle cx="18" cy="9" r="2" />
+      <path d="M12 12c-3 0-5 2.5-5 5 0 1.7 1.2 3 3 3 1 0 1.4-.5 2-.5s1 .5 2 .5c1.8 0 3-1.3 3-3 0-2.5-2-5-5-5Z" />
     </svg>
   );
 }
@@ -2249,7 +2262,11 @@ function EventsView(props) {
             >
               <For each={items()}>
                 {(group) => {
-                  const kind = group.is_network ? "network" : kindOf(group.content_type);
+                  const kind = group.is_petkit
+                    ? "petkit"
+                    : group.is_network
+                      ? "network"
+                      : kindOf(group.content_type);
                   const badge = kind === "json" ? "{ }" : kind === "text" ? "TXT" : "…";
                   const href = `events/${group.latest_event_id}`;
                   const histogram = group.histogram || [];
@@ -2273,14 +2290,31 @@ function EventsView(props) {
                         <span
                           class="kind-dot"
                           classList={{
+                            petkit: kind === "petkit",
                             network: kind === "network",
                             text: kind === "text",
                             other: kind === "other",
                           }}
                           aria-hidden="true"
-                          title={kind === "network" ? "Network event" : undefined}
+                          title={
+                            kind === "petkit"
+                              ? "PetKit event"
+                              : kind === "network"
+                                ? "Network event"
+                                : undefined
+                          }
                         >
-                          <Show when={kind === "network"} fallback={badge}>
+                          <Show
+                            when={kind === "network"}
+                            fallback={
+                              <Show
+                                when={kind === "petkit"}
+                                fallback={badge}
+                              >
+                                <PetKitIcon />
+                              </Show>
+                            }
+                          >
                             <NetworkIcon />
                           </Show>
                         </span>
@@ -2649,6 +2683,8 @@ function EventDetail(props) {
   };
 
   const detailMessage = () => (ev() ? extractMessage(ev().body_json) : "");
+  const petkitFields = () =>
+    ev() ? extractPetkitFields(ev().body_json) : [];
   const networkFields = () =>
     ev() ? extractNetworkFields(ev().body_json) : [];
   const summaryDistribution = createMemo(() => {
@@ -2960,6 +2996,28 @@ function EventDetail(props) {
           </aside>
 
           <div class="detail-main">
+            <Show when={petkitFields().length > 0}>
+              <div class="card petkit-card">
+                <div class="card-head">
+                  <h2>PetKit</h2>
+                </div>
+                <table class="payload-table fields-table petkit-table">
+                  <tbody>
+                    <For each={petkitFields()}>
+                      {([key, value]) => (
+                        <tr>
+                          <th scope="row" title={key}>
+                            {key}
+                          </th>
+                          <td title={String(value)}>{String(value)}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </Show>
+
             <Show when={networkFields().length > 0}>
               <div class="card network-card">
                 <div class="card-head">

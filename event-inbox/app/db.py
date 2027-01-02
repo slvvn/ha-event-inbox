@@ -860,6 +860,19 @@ def list_groups(
                         CASE WHEN json_type(e.body_json, '$.network') = 'object'
                              THEN 1 ELSE 0 END
                         ELSE 0 END AS is_network,
+                   CASE WHEN json_valid(e.body_json) THEN
+                        CASE WHEN json_extract(e.body_json, '$.petkit') IS NOT NULL
+                             OR json_extract(e.body_json, '$.event_type') IS NOT NULL
+                             OR json_extract(e.body_json, '$.eventType') IS NOT NULL
+                             OR json_extract(e.body_json, '$.event_uid') IS NOT NULL
+                             OR json_extract(e.body_json, '$.eventUid') IS NOT NULL
+                             OR json_extract(e.body_json, '$.catId') IS NOT NULL
+                             OR json_extract(e.body_json, '$.wasteDetected') IS NOT NULL
+                             OR json_extract(e.body_json, '$.parameters.source') LIKE 'petkit%'
+                             OR lower(CAST(json_extract(e.body_json, '$.parameters.device') AS TEXT)) LIKE '%petkit%'
+                             OR json_extract(e.body_json, '$.parameters.event_type') IS NOT NULL
+                             THEN 1 ELSE 0 END
+                        ELSE 0 END AS is_petkit,
                    CASE WHEN {resolved_expr} THEN 1 ELSE 0 END AS is_resolved,
                    CASE WHEN {resolved_expr} THEN r.resolved_at END AS resolved_at
             {outer_from}

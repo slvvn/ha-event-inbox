@@ -361,6 +361,253 @@ export function extractNetworkFields(body) {
   return rows;
 }
 
+const PETKIT_EVENT_LABELS = {
+  "1": "Error start",
+  "2": "Error over",
+  "3": "Work start",
+  "4": "Mechanism step",
+  "5": "Clean over",
+  "6": "Dump over",
+  "7": "Reset over",
+  "8": "Deodorizing",
+  "9": "Weight check (pet_in)",
+  "10": "Toilet visit (pet_out)",
+  "11": "Litter correction",
+  "12": "Event 12",
+  "13": "Stop step",
+  "14": "Stop start",
+  "15": "Stop pause",
+  "16": "Stop continue",
+  "17": "Light cycle",
+  "18": "Litter calibration",
+  "19": "Event 19",
+  "20": "Pet appeared",
+  "21": "Deodorant reset",
+  "24": "Pet detection",
+  "51": "BLE relay start",
+  "53": "BLE relay data",
+};
+
+function petkitContent(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value;
+  if (typeof value === "string" && value.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function petkitScalar(value) {
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (value === null || value === undefined) return "";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function petkitBool(value) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value === "string") {
+    const low = value.trim().toLowerCase();
+    if (["1", "true", "yes", "y"].includes(low)) return true;
+    if (["0", "false", "no", "n"].includes(low)) return false;
+  }
+  return null;
+}
+
+export function extractPetkitFields(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return [];
+  const params =
+    body.parameters &&
+    typeof body.parameters === "object" &&
+    !Array.isArray(body.parameters)
+      ? body.parameters
+      : {};
+  const petkit =
+    body.petkit && typeof body.petkit === "object" && !Array.isArray(body.petkit)
+      ? body.petkit
+      : {};
+  const paramsPetkit =
+    params.petkit &&
+    typeof params.petkit === "object" &&
+    !Array.isArray(params.petkit)
+      ? params.petkit
+      : {};
+  const content = petkitContent(
+    body.content ?? params.content ?? petkit.content
+  );
+  const maps = [content, paramsPetkit, petkit, params, body];
+  const get = (keys) => {
+    for (const map of maps) {
+      for (const key of keys) {
+        const value = map?.[key];
+        if (
+          value !== undefined &&
+          value !== null &&
+          value !== "" &&
+          typeof value !== "object"
+        ) {
+          return value;
+        }
+      }
+    }
+    return undefined;
+  };
+  const source = String(get(["source", "integration", "provider"]) || "");
+  const device = String(
+    get(["device", "device_name", "deviceName", "device_id", "deviceId"]) || ""
+  );
+  if (
+    !source.toLowerCase().includes("petkit") &&
+    !device.toLowerCase().includes("petkit") &&
+    !body.petkit &&
+    !paramsPetkit &&
+    body.event_type === undefined &&
+    body.eventType === undefined &&
+    body.event_uid === undefined &&
+    body.eventUid === undefined &&
+    body.catId === undefined &&
+    body.catName === undefined &&
+    body.wasteDetected === undefined &&
+    params.event_type === undefined &&
+    params.eventType === undefined
+  ) {
+    return [];
+  }
+  const rows = [];
+  const seen = new Set();
+  const add = (label, value) => {
+    if (value === undefined || value === null || value === "") return;
+    const text = petkitScalar(value);
+    if (!text) return;
+    if (seen.has(label)) return;
+    seen.add(label);
+    rows.push([label, text]);
+  };
+  const eventType = get(["event_type", "eventType"]);
+  if (eventType !== undefined) {
+    const code = String(eventType);
+    add("Event", PETKIT_EVENT_LABELS[code] || `Event ${code}`);
+    if (PETKIT_EVENT_LABELS[code]) add("Event type", code);
+  }
+  const deviceLabel = get(["device", "device_name", "deviceName"]);
+  if (deviceLabel) add("Device", deviceLabel);
+  const deviceId = get(["device_id", "deviceId"]);
+  if (deviceId && String(deviceId) !== String(deviceLabel || "")) {
+    add("Device ID", deviceId);
+  }
+  const catName = get(["catName", "cat_name", "cat"]);
+  const catId = get(["catId", "cat_id"]);
+  if (catName) add("Cat", catName);
+  if (catId && String(catId) !== "unknown") add("Cat ID", catId);
+  add("Date", get(["date"]));
+  add("Time", get(["time"]));
+  const petWeight = content.pet_weight;
+  const weight =
+    petWeight !== undefined && petWeight !== null && petWeight !== ""
+      ? petWeight
+      : get(["weight"]);
+  if (weight !== undefined) add("Weight (g)", weight);
+  const duration = get(["duration"]);
+  if (duration !== undefined && duration !== null && duration !== "") {
+    add("Duration (s)", duration);
+  } else if (content.time_in !== undefined && content.time_out !== undefined) {
+    const tIn = Number(content.time_in);
+    const tOut = Number(content.time_out);
+    if (Number.isFinite(tIn) && Number.isFinite(tOut) && tOut >= tIn) {
+      add("Duration (s)", tOut - tIn);
+    }
+  }
+  for (const [wasteKey, weightKey] of [
+    ["is_shit", "shit_weight"],
+    ["isShit", "shitWeight"],
+    ["wasteDetected", "wasteWeight"],
+  ]) {
+    if (content[wasteKey] !== undefined) {
+      const waste = petkitBool(content[wasteKey]);
+      if (waste !== null) add("Waste", waste ? "yes" : "no");
+      const wasteWeight = content[weightKey];
+      if (waste && wasteWeight !== undefined && wasteWeight !== null) {
+        add("Waste weight (g)", wasteWeight);
+      }
+      break;
+    }
+  }
+  if (content.interruptedReentry !== undefined) {
+    const interrupted = petkitBool(content.interruptedReentry);
+    if (interrupted !== null) add("Interrupted re-entry", interrupted ? "yes" : "no");
+  }
+  add("Error", get(["err", "error"]));
+  add("Action", get(["action"]));
+  add("Result", get(["result"]));
+  add("Reason", get(["startReason", "reason"]));
+  const liquid = get(["liquid"]);
+  if (liquid !== undefined) add("Liquid (%)", liquid);
+  for (const key of ["clean_weight", "litter_weight", "dump_weight"]) {
+    if (content[key] !== undefined && content[key] !== null && content[key] !== "") {
+      const label = key.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      add(`${label} (g)`, content[key]);
+    }
+  }
+  if (source) add("Source", source);
+  add("Event UID", get(["event_uid", "eventUid"]));
+  const test = get(["test"]);
+  if (test !== undefined) {
+    const bool = petkitBool(test);
+    add("Test", bool === null ? test : bool ? "yes" : "no");
+  }
+  for (const [key, value] of Object.entries(content)) {
+    if (
+      value === undefined ||
+      value === null ||
+      value === "" ||
+      typeof value === "object"
+    ) {
+      continue;
+    }
+    if (
+      [
+        "pet_weight",
+        "weight",
+        "duration",
+        "time_in",
+        "time_out",
+        "is_shit",
+        "isShit",
+        "shit_weight",
+        "shitWeight",
+        "wasteDetected",
+        "wasteWeight",
+        "interruptedReentry",
+        "action",
+        "err",
+        "error",
+        "result",
+        "startReason",
+        "reason",
+        "liquid",
+        "clean_weight",
+        "litter_weight",
+        "dump_weight",
+        "date",
+        "time",
+        "catName",
+        "catId",
+      ].includes(key)
+    ) {
+      continue;
+    }
+    add(key, value);
+  }
+  return rows;
+}
+
 export function extractMessage(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return "";
   for (const key of ["message", "msg", "description"]) {

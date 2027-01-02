@@ -627,6 +627,10 @@ input.control:focus {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
+.kind-dot.petkit {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
 .kind-dot.network {
   background: color-mix(in srgb, var(--ok) 16%, transparent);
   color: var(--ok-ink);

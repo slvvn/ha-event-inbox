@@ -83,6 +83,183 @@ def _compact_json(value: Any) -> str:
     return text
 
 
+PETKIT_EVENT_LABELS = {
+    "1": "Error start",
+    "2": "Error over",
+    "3": "Work start",
+    "4": "Mechanism step",
+    "5": "Clean over",
+    "6": "Dump over",
+    "7": "Reset over",
+    "8": "Deodorizing",
+    "9": "Weight check (pet_in)",
+    "10": "Toilet visit (pet_out)",
+    "11": "Litter correction",
+    "12": "Event 12",
+    "13": "Stop step",
+    "14": "Stop start",
+    "15": "Stop pause",
+    "16": "Stop continue",
+    "17": "Light cycle",
+    "18": "Litter calibration",
+    "19": "Event 19",
+    "20": "Pet appeared",
+    "21": "Deodorant reset",
+    "24": "Pet detection",
+    "51": "BLE relay start",
+    "53": "BLE relay data",
+}
+
+_PETKIT_MARKERS = (
+    "event_type",
+    "eventType",
+    "event_uid",
+    "eventUid",
+    "catId",
+    "catName",
+    "wasteDetected",
+    "wasteWeight",
+    "pet_weight",
+    "time_in",
+    "time_out",
+    "is_shit",
+    "isShit",
+    "clean_weight",
+    "litter_weight",
+    "dump_weight",
+    "waste_weight",
+)
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip().startswith("{"):
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            return {}
+    return {}
+
+
+def _petkit_maps(parsed: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
+    params = _mapping(parsed.get("parameters"))
+    petkit = _mapping(parsed.get("petkit"))
+    params_petkit = _mapping(params.get("petkit"))
+    content = _mapping(
+        parsed.get("content") or params.get("content") or petkit.get("content")
+    )
+    return [content, params_petkit, petkit, params, parsed], content
+
+
+def _is_petkit_payload(parsed: dict[str, Any]) -> bool:
+    if not isinstance(parsed, dict):
+        return False
+    params = _mapping(parsed.get("parameters"))
+    petkit = _mapping(parsed.get("petkit"))
+    maps = [petkit, params, parsed]
+    source = _first(maps, ["source", "integration", "provider"])
+    device = _first(maps, ["device", "device_name", "deviceName", "device_id", "deviceId"])
+    if "petkit" in source.lower() or "petkit" in device.lower():
+        return True
+    for mapping in maps:
+        for marker in _PETKIT_MARKERS:
+            if _lookup(mapping, marker):
+                return True
+    return False
+
+
+def _truthy(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("1", "true", "yes", "y"):
+            return True
+        if low in ("0", "false", "no", "n"):
+            return False
+    return None
+
+
+def _petkit_detail(
+    maps: list[Any], content: dict[str, Any], event_type: str
+) -> str:
+    parts: list[str] = []
+    cat_name = _first(maps, ["catName", "cat_name", "cat"])
+    if cat_name:
+        parts.append(cat_name)
+    pet_weight = _first(maps, ["pet_weight"])
+    if pet_weight:
+        parts.append(f"{pet_weight} g")
+    weight = _first(maps, ["weight"])
+    if weight and not pet_weight:
+        parts.append(f"{weight} g")
+    duration = _first(maps, ["duration"])
+    if duration:
+        parts.append(f"{duration}s")
+    elif event_type == "10":
+        try:
+            time_in = int(_first(maps, ["time_in"]))
+            time_out = int(_first(maps, ["time_out"]))
+            if time_out > time_in >= 0:
+                parts.append(f"{time_out - time_in}s")
+        except (TypeError, ValueError):
+            pass
+
+    for waste_key, weight_key in (
+        ("is_shit", "shit_weight"),
+        ("isShit", "shitWeight"),
+        ("wasteDetected", "wasteWeight"),
+    ):
+        waste_raw = _first(maps, [waste_key])
+        if not waste_raw:
+            continue
+        waste = _truthy(waste_raw)
+        if waste is not None:
+            text = "waste yes" if waste else "waste no"
+            raw_weight = _first(maps, [weight_key])
+            if waste and raw_weight:
+                try:
+                    number = float(raw_weight)
+                    if number:
+                        text += f" {number:g} g"
+                except (TypeError, ValueError):
+                    pass
+            parts.append(text)
+        break
+
+    for key, label in (
+        ("action", "action"),
+        ("err", "error"),
+        ("error", "error"),
+        ("result", "result"),
+        ("startReason", "reason"),
+        ("reason", "reason"),
+        ("liquid", "liquid"),
+        ("clean_weight", "clean weight"),
+        ("litter_weight", "litter weight"),
+        ("dump_weight", "dump weight"),
+    ):
+        value = _first(maps, [key])
+        if not value:
+            continue
+        if label in ("error", "reason") and any(
+            p.startswith(label + " ") for p in parts
+        ):
+            continue
+        if key in ("clean_weight", "litter_weight", "dump_weight"):
+            parts.append(f"{label} {value} g")
+        elif key == "liquid":
+            parts.append(f"liquid {value}%")
+        else:
+            parts.append(f"{label} {value}")
+    return " · ".join(parts)[:220]
+
+
 def build_summary(parsed: Any, raw_text: str, is_json: bool) -> tuple[str, str]:
     if is_json and isinstance(parsed, dict):
         raw_params = parsed.get("parameters")
@@ -90,8 +267,19 @@ def build_summary(parsed: Any, raw_text: str, is_json: bool) -> tuple[str, str]:
         params = raw_params if isinstance(raw_params, dict) else {}
         network = raw_network if isinstance(raw_network, dict) else {}
         maps = [network, params, parsed]
+        is_petkit = _is_petkit_payload(parsed)
 
         name = _first(maps, ["name", "title", "event", "alert", "summary"])
+        event_type = (
+            _first(maps, ["event_type", "eventType"])
+            if is_petkit
+            else ""
+        )
+        petkit_label = PETKIT_EVENT_LABELS.get(event_type, "") if is_petkit else ""
+        petkit_maps: list[Any] = []
+        petkit_content: dict[str, Any] = {}
+        if is_petkit:
+            petkit_maps, petkit_content = _petkit_maps(parsed)
         device = (
             _first(
                 maps,
@@ -126,10 +314,32 @@ def build_summary(parsed: Any, raw_text: str, is_json: bool) -> tuple[str, str]:
             ],
         )
 
+        petkit_detail = (
+            _petkit_detail(petkit_maps, petkit_content, event_type)
+            if is_petkit
+            else ""
+        )
         if name and policy:
             summary = f"{name} — {policy}"
         elif name:
             summary = name
+        elif is_petkit and (petkit_label or petkit_detail):
+            petkit_device = _first(
+                petkit_maps, ["device", "device_name", "deviceName"]
+            )
+            if not petkit_device:
+                petkit_id = _first(petkit_maps, ["device_id", "deviceId"])
+                petkit_device = f"PetKit {petkit_id}" if petkit_id else ""
+            prefix = petkit_device or "PetKit"
+            if petkit_label:
+                summary = f"{prefix} — {petkit_label}"
+            else:
+                cat_name = _first(petkit_maps, ["catName", "cat_name"])
+                summary = (
+                    f"{prefix} — {cat_name} visit"
+                    if cat_name
+                    else f"{prefix} — {petkit_detail}"
+                )
         elif device:
             summary = device
         elif message:
@@ -139,6 +349,8 @@ def build_summary(parsed: Any, raw_text: str, is_json: bool) -> tuple[str, str]:
 
         if message:
             subtitle = message
+        elif is_petkit and petkit_detail:
+            subtitle = petkit_detail
         elif policy:
             if destination:
                 subtitle = f"{device or 'Event'} → {destination} · {policy}"
