@@ -635,15 +635,11 @@ def _event_filters(
     if query:
         clause = (
             "(lower(e.summary) LIKE ? ESCAPE '\\' "
-            "OR lower(coalesce(e.subtitle, '')) LIKE ? ESCAPE '\\' "
-            "OR lower(e.body_text) LIKE ? ESCAPE '\\' "
-            "OR lower(coalesce(e.source_ip, '')) LIKE ? ESCAPE '\\' "
-            "OR lower(coalesce(e.content_type, '')) LIKE ? ESCAPE '\\' "
-            "OR lower(coalesce(w.name, '')) LIKE ? ESCAPE '\\')"
+            "OR lower(coalesce(e.subtitle, '')) LIKE ? ESCAPE '\\')"
         )
         for term in query.split():
             where.append(clause)
-            params.extend(["%" + _escape_like(term) + "%"] * 6)
+            params.extend(["%" + _escape_like(term) + "%"] * 2)
 
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
     return where_sql, params

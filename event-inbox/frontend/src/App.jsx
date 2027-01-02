@@ -42,22 +42,79 @@ const RANGE_LABELS = {
 const RECENT_SEARCH_KEY = "event-monitor:recent-searches";
 const NETWORK_KEYS = new Set(NETWORK_FIELD_DEFS.map(([key]) => key));
 
-function statusFromQuery(value) {
-  let status = DEFAULT_STATUS;
-  const re = /(?:^|\s)status:([a-z]+)(?=\s|$)/gi;
-  let match;
-  while ((match = re.exec(value))) {
-    const next = match[1].toLowerCase();
-    if (STATUSES.includes(next)) status = next;
-  }
-  return status;
+function networkTokenKey(token) {
+  const match = String(token || "").match(/^network:([a-z0-9_]+)/i);
+  return match ? match[1].toLowerCase() : "";
 }
 
-function stripStatusTokens(value) {
-  return String(value || "")
-    .replace(/(?:^|\s)status:[a-z]+(?=\s|$)/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+function parseSearchState(query) {
+  let status = DEFAULT_STATUS;
+  const tags = [];
+  let text = String(query || "");
+  text = text.replace(
+    /(?:^|\s)status:([a-z]+)(?=\s|$)/gi,
+    (match, value) => {
+      const lower = value.toLowerCase();
+      if (!STATUSES.includes(lower)) return match;
+      status = lower;
+      return " ";
+    }
+  );
+  text = text.replace(
+    /(?:^|\s)(network:[a-z0-9_]+(?:=(?:"[^"]*"|\S*))?)(?=\s|$)/gi,
+    (match, token) => {
+      if (!NETWORK_KEYS.has(networkTokenKey(token))) return match;
+      tags.push(token.trim());
+      return " ";
+    }
+  );
+  return { status, tags, text: text.replace(/\s+/g, " ").trim() };
+}
+
+function serializeSearchState(status, tags, text) {
+  const parts = [];
+  if (status !== DEFAULT_STATUS) parts.push(`status:${status}`);
+  for (const tag of tags || []) parts.push(tag);
+  const free = String(text || "").trim();
+  if (free) parts.push(free);
+  return parts.join(" ");
+}
+
+function absorbSearchTokens(text, status, tags, allowTrailing) {
+  let nextStatus = status;
+  let nextTags = [...(tags || [])];
+  let changed = false;
+  let out = String(text || "");
+  out = out.replace(
+    /(^|\s)(status:([a-z]+))(?=\s|$)/gi,
+    (match, lead, token, value) => {
+      const lower = value.toLowerCase();
+      if (!STATUSES.includes(lower)) return match;
+      nextStatus = lower;
+      changed = true;
+      return lead;
+    }
+  );
+  out = out.replace(
+    /(^|\s)(network:([a-z0-9_]+)(?:=(?:"([^"]*)"|(\S*))?)?)(?=\s|$)/gi,
+    (match, lead, token, key, quoted, unquoted, offset, full) => {
+      const lower = key.toLowerCase();
+      if (!NETWORK_KEYS.has(lower)) return match;
+      const atEnd = offset + match.length === full.length;
+      const quotedComplete = token.includes('="') && token.endsWith('"');
+      if (atEnd && !allowTrailing && !quotedComplete) return match;
+      nextTags = nextTags.filter((tag) => networkTokenKey(tag) !== lower);
+      nextTags.push(token.trim());
+      changed = true;
+      return lead;
+    }
+  );
+  return {
+    text: out.replace(/\s+/g, " ").trimStart(),
+    status: nextStatus,
+    tags: nextTags,
+    changed,
+  };
 }
 
 function validateStatusTokens(value) {
@@ -938,7 +995,10 @@ function EventsView(props) {
   const [webhookNames, setWebhookNames] = createSignal(null);
   const [webhookState, setWebhookState] = createSignal("loading");
   const [recentSearches, setRecentSearches] = createSignal(loadRecentSearches());
-  const [inputValue, setInputValue] = createSignal(props.query());
+  const initialSearch = parseSearchState(props.query());
+  const [inputValue, setInputValue] = createSignal(initialSearch.text);
+  const [statusFilter, setStatusFilter] = createSignal(initialSearch.status);
+  const [networkTags, setNetworkTags] = createSignal(initialSearch.tags);
   const [suggestOpen, setSuggestOpen] = createSignal(false);
   const [suggestIndex, setSuggestIndex] = createSignal(-1);
   const [pickerKind, setPickerKind] = createSignal("");
@@ -1012,15 +1072,25 @@ function EventsView(props) {
     setSuggestIndex(-1);
   });
   let lastSyncedQuery = props.query();
-  function setCommittedQuery(value) {
-    lastSyncedQuery = value;
-    props.setQuery(value);
+  function commitState(overrides = {}) {
+    const text =
+      overrides.text !== undefined ? overrides.text : inputValue();
+    const tags =
+      overrides.tags !== undefined ? overrides.tags : networkTags();
+    const status =
+      overrides.status !== undefined ? overrides.status : statusFilter();
+    const q = serializeSearchState(status, tags, text);
+    lastSyncedQuery = q;
+    props.setQuery(q);
   }
   createEffect(() => {
     const q = props.query();
     if (q !== lastSyncedQuery) {
       lastSyncedQuery = q;
-      setInputValue(q);
+      const parsed = parseSearchState(q);
+      setStatusFilter(parsed.status);
+      setNetworkTags(parsed.tags);
+      setInputValue(parsed.text);
     }
   });
   createEffect(() => {
@@ -1158,7 +1228,7 @@ function EventsView(props) {
     const count = current.items?.length || 0;
     const total = current.total ?? count;
     const parts = [];
-    const searchText = stripStatusTokens(query.q);
+    const searchText = parseSearchState(query.q).text;
     if (searchText) parts.push(`"${searchText}"`);
     if (query.webhook) parts.push(`webhook ${query.webhook}`);
     if (current.status === "resolved") parts.push("resolved");
@@ -1262,9 +1332,12 @@ function EventsView(props) {
     };
   }
 
-  const hasTextOrWebhook = () =>
-    !!(stripStatusTokens(props.query()) || props.webhook());
-  const activeStatus = () => data()?.status || DEFAULT_STATUS;
+  const committedSearch = () => parseSearchState(props.query());
+  const hasTextOrWebhook = () => {
+    const current = committedSearch();
+    return !!(current.text || current.tags.length || props.webhook());
+  };
+  const activeStatus = () => data()?.status || statusFilter();
   const statusCounts = () =>
     data()?.status_counts || { unresolved: 0, resolved: 0 };
   const noUnresolvedMatches = () =>
@@ -1278,8 +1351,9 @@ function EventsView(props) {
 
   const emptyDescription = () => {
     const parts = [];
-    const text = stripStatusTokens(props.query());
-    if (text) parts.push(`"${text}"`);
+    const current = committedSearch();
+    if (current.text) parts.push(`"${current.text}"`);
+    for (const tag of current.tags) parts.push(tag);
     if (props.webhook()) parts.push(`in ${props.webhook()}`);
     return parts.join(" ");
   };
@@ -1317,7 +1391,31 @@ function EventsView(props) {
   }
 
   function removeWebhook() {
+    flushNext = true;
     props.setWebhook("");
+    props.setPage(1);
+    setTokenError("");
+    closeMenus();
+    focusInput();
+  }
+
+  function removeNetworkTag() {
+    const tags = networkTags();
+    if (!tags.length) return;
+    flushNext = true;
+    const next = tags.slice(0, -1);
+    setNetworkTags(next);
+    commitState({ tags: next });
+    props.setPage(1);
+    setTokenError("");
+    closeMenus();
+    focusInput();
+  }
+
+  function removeStatusTag() {
+    flushNext = true;
+    setStatusFilter("all");
+    commitState({ status: "all" });
     props.setPage(1);
     setTokenError("");
     closeMenus();
@@ -1327,7 +1425,7 @@ function EventsView(props) {
   function clearSearch() {
     flushNext = true;
     setInputValue("");
-    setCommittedQuery("");
+    commitState({ text: "" });
     props.setPage(1);
     setTokenError("");
     closeMenus();
@@ -1337,7 +1435,9 @@ function EventsView(props) {
   function clearFilters() {
     flushNext = true;
     setInputValue("");
-    setCommittedQuery("");
+    setStatusFilter(DEFAULT_STATUS);
+    setNetworkTags([]);
+    commitState({ text: "", tags: [], status: DEFAULT_STATUS });
     props.setWebhook("");
     props.setRange(DEFAULT_RANGE);
     props.setPage(1);
@@ -1354,12 +1454,8 @@ function EventsView(props) {
 
   function setStatusQuery(value) {
     flushNext = true;
-    let next = stripStatusTokens(inputValue());
-    if (value === "resolved" || value === "all") {
-      next = `${next} status:${value}`.trim();
-    }
-    setInputValue(next);
-    setCommittedQuery(next);
+    setStatusFilter(value);
+    commitState({ status: value });
     props.setPage(1);
     setTokenError("");
     closeMenus();
@@ -1426,12 +1522,12 @@ function EventsView(props) {
     }
     setTokenError("");
     if (changed) {
-      if (selectedWebhook !== null) props.setWebhook(selectedWebhook);
-      flushNext = true;
-      setInputValue(next);
-      setCommittedQuery(next);
-      props.setPage(1);
-      return { ok: true, changed: true, query: next };
+      return {
+        ok: true,
+        changed: true,
+        query: next,
+        webhook: selectedWebhook,
+      };
     }
     return { ok: true, changed: false, query: value };
   }
@@ -1448,32 +1544,56 @@ function EventsView(props) {
 
   function commitFreeText(text) {
     flushNext = true;
-    setInputValue(text);
-    setCommittedQuery(text.trim());
+    const parsed = parseSearchState(text);
+    setInputValue(parsed.text);
+    setStatusFilter(parsed.status);
+    setNetworkTags(parsed.tags);
+    commitState({ text: parsed.text, tags: parsed.tags, status: parsed.status });
     props.setPage(1);
     if (text.trim()) rememberSearch(text.trim());
   }
 
   function commitValue(text) {
-    const statusError = validateStatusTokens(text);
+    const web = applyFilterTokens(text, true);
+    if (!web.ok) return false;
+    if (web.changed && web.webhook) props.setWebhook(web.webhook);
+    const absorbed = absorbSearchTokens(
+      web.query,
+      statusFilter(),
+      networkTags(),
+      true
+    );
+    const next = absorbed.text;
+    const statusError = validateStatusTokens(next);
     if (statusError) {
       setTokenError(statusError);
       return false;
     }
-    const networkError = validateNetworkTokens(text);
+    const networkError = validateNetworkTokens(next);
     if (networkError) {
       setTokenError(networkError);
       return false;
     }
-    const parsed = applyFilterTokens(text, true);
-    if (!parsed.ok) return false;
-    if (parsed.changed) return true;
-    if (hasDanglingWebhook(text)) {
+    if (hasDanglingWebhook(next)) {
       setTokenError('Choose a webhook after "webhook:"');
       return false;
     }
-    commitFreeText(text);
+    flushNext = true;
+    setStatusFilter(absorbed.status);
+    setNetworkTags(absorbed.tags);
+    setInputValue(next);
+    commitState({ text: next, tags: absorbed.tags, status: absorbed.status });
+    props.setPage(1);
+    const remembered = serializeSearchState(absorbed.status, absorbed.tags, next);
+    if (remembered) rememberSearch(remembered);
     return true;
+  }
+
+  function resetDraftFromQuery() {
+    const parsed = parseSearchState(props.query());
+    setStatusFilter(parsed.status);
+    setNetworkTags(parsed.tags);
+    setInputValue(parsed.text);
   }
 
   function commitOnLeave() {
@@ -1482,19 +1602,47 @@ function EventsView(props) {
       return;
     }
     const value = inputValue();
-    if (value !== props.query()) {
-      const validationError =
-        validateStatusTokens(value) || validateNetworkTokens(value);
-      const parsed = validationError
-        ? { ok: false, changed: false }
-        : applyFilterTokens(value, true);
-      if (parsed.ok && parsed.changed) {
-        // Applied a completed token.
-      } else if (parsed.ok && !hasDanglingWebhook(value)) {
-        commitFreeText(value);
-      } else {
-        setInputValue(props.query());
-        setTokenError("");
+    const web = applyFilterTokens(value, true);
+    if (!web.ok) {
+      resetDraftFromQuery();
+      setTokenError("");
+      closeMenus();
+      return;
+    }
+    if (web.changed && web.webhook) props.setWebhook(web.webhook);
+    const absorbed = absorbSearchTokens(
+      web.query,
+      statusFilter(),
+      networkTags(),
+      true
+    );
+    const text = absorbed.text;
+    const error =
+      validateStatusTokens(text) ||
+      validateNetworkTokens(text) ||
+      (hasDanglingWebhook(text)
+        ? 'Choose a webhook after "webhook:"'
+        : "");
+    if (error) {
+      resetDraftFromQuery();
+    } else {
+      const nextQ = serializeSearchState(
+        absorbed.status,
+        absorbed.tags,
+        text
+      );
+      if (nextQ !== props.query() || web.changed) {
+        flushNext = true;
+        setStatusFilter(absorbed.status);
+        setNetworkTags(absorbed.tags);
+        setInputValue(text);
+        commitState({
+          text,
+          tags: absorbed.tags,
+          status: absorbed.status,
+        });
+        if (web.changed) props.setPage(1);
+        if (nextQ) rememberSearch(nextQ);
       }
     }
     closeMenus();
@@ -1554,13 +1702,17 @@ function EventsView(props) {
       const tokenValue = /\s/.test(item.value)
         ? `"${item.value}"`
         : item.value;
-      const next = replaceFragment(
-        inputValue(),
-        `network:${item.key}=${tokenValue} `
-      );
+      const token = `network:${item.key}=${tokenValue}`;
+      const fragment = currentFragment(inputValue());
+      const base = inputValue().slice(0, inputValue().length - fragment.length).trim();
+      const tags = [
+        ...networkTags().filter((tag) => networkTokenKey(tag) !== item.key),
+        token,
+      ];
       flushNext = true;
-      setInputValue(next);
-      setCommittedQuery(next.trim());
+      setInputValue(base);
+      setNetworkTags(tags);
+      commitState({ text: base, tags });
       props.setPage(1);
       closeMenus();
       setSuggestIndex(-1);
@@ -1569,12 +1721,13 @@ function EventsView(props) {
     }
     if (item.kind === "network") {
       setTokenError("");
-      const next = replaceFragment(inputValue(), `network:${item.key}=`);
-      setInputValue(next);
-      setCommittedQuery(next.replace(/network:[A-Za-z0-9_]*=$/, "").trim());
-      closeMenus();
+      const fragment = currentFragment(inputValue());
+      const base = inputValue().slice(0, inputValue().length - fragment.length).trim();
+      setInputValue(`${base ? base + " " : ""}network:${item.key}=`);
+      commitState({ text: base });
       setSuggestIndex(-1);
-      focusInput();
+      setSuggestOpen(true);
+      searchInput?.focus();
       return;
     }
     if (item.kind === "webhook") {
@@ -1594,6 +1747,10 @@ function EventsView(props) {
         const next = replaceFragment(inputValue(), `webhook:${quoted} `);
         const parsed = applyFilterTokens(next, true);
         if (!parsed.ok || !parsed.changed) return;
+        if (parsed.webhook) props.setWebhook(parsed.webhook);
+        setInputValue(parsed.query);
+        commitState({ text: parsed.query });
+        props.setPage(1);
       }
       closeMenus();
       setSuggestIndex(-1);
@@ -1602,27 +1759,50 @@ function EventsView(props) {
   }
 
   function onSearchInput(event) {
-    const value = event.currentTarget.value;
+    const raw = event.currentTarget.value;
     setPickerKind("");
     setTokenError("");
-    setInputValue(value);
     setSuggestOpen(true);
-    const parsed = applyFilterTokens(value, false);
-    if (!parsed.ok) return;
-    if (parsed.changed) {
-      event.currentTarget.value = parsed.query;
-      closeMenus();
+    const web = applyFilterTokens(raw, false);
+    if (!web.ok) {
+      setInputValue(raw);
+      return;
+    }
+    let text = web.query;
+    if (web.changed && web.webhook) props.setWebhook(web.webhook);
+    const absorbed = absorbSearchTokens(
+      text,
+      statusFilter(),
+      networkTags(),
+      false
+    );
+    text = absorbed.text;
+    if (absorbed.changed) {
+      setStatusFilter(absorbed.status);
+      setNetworkTags(absorbed.tags);
+      flushNext = true;
+      if (!text.trim()) setSuggestOpen(false);
+    }
+    if (web.changed) flushNext = true;
+    setInputValue(text);
+    if (text !== raw) event.currentTarget.value = text;
+    const invalid = validateStatusTokens(text) || validateNetworkTokens(text);
+    if (invalid) {
+      if (absorbed.changed) {
+        const fragment = currentFragment(text);
+        const base = text.slice(0, text.length - fragment.length).trim();
+        commitState({ text: base, tags: absorbed.tags, status: absorbed.status });
+      }
       return;
     }
     if (inputAuto().open) {
-      const fragment = currentFragment(value);
-      const base = value.slice(0, value.length - fragment.length).trim();
-      setCommittedQuery(base);
+      const fragment = currentFragment(text);
+      const base = text.slice(0, text.length - fragment.length).trim();
+      commitState({ text: base, tags: absorbed.tags, status: absorbed.status });
       props.setPage(1);
       return;
     }
-    if (validateStatusTokens(value) || validateNetworkTokens(value)) return;
-    setCommittedQuery(value);
+    commitState({ text, tags: absorbed.tags, status: absorbed.status });
     props.setPage(1);
   }
 
@@ -1685,9 +1865,17 @@ function EventsView(props) {
       }
       return;
     }
-    if (event.key === "Backspace" && !event.currentTarget.value && props.webhook()) {
-      event.preventDefault();
-      removeWebhook();
+    if (event.key === "Backspace" && !event.currentTarget.value) {
+      if (props.webhook()) {
+        event.preventDefault();
+        removeWebhook();
+      } else if (networkTags().length) {
+        event.preventDefault();
+        removeNetworkTag();
+      } else if (statusFilter() !== "all") {
+        event.preventDefault();
+        removeStatusTag();
+      }
     }
   }
 
@@ -1746,9 +1934,9 @@ function EventsView(props) {
             placeholder={
               props.webhook()
                 ? `Search in ${props.webhook()}…`
-                : statusFromQuery(inputValue()) === "resolved"
+                : statusFilter() === "resolved"
                   ? "Search resolved events…"
-                  : statusFromQuery(inputValue()) === "all"
+                  : statusFilter() === "all"
                     ? "Search all events…"
                     : "Search unresolved events…"
             }
@@ -1763,6 +1951,33 @@ function EventsView(props) {
             onFocus={onSearchFocus}
             onFocusOut={onSearchFocusOut}
           />
+          <Show when={statusFilter() !== "all"}>
+            <span
+              class="search-token filter-tag status-tag"
+              title={`Status: ${statusFilter()}`}
+            >
+              <span class="search-token-key">status:</span>
+              <span class="search-token-value">{statusFilter()}</span>
+            </span>
+          </Show>
+          <For each={networkTags()}>
+            {(tag) => {
+              const eq = tag.indexOf("=");
+              return (
+                <span class="search-token filter-tag" title={tag}>
+                  <Show
+                    when={eq >= 0}
+                    fallback={<span class="search-token-value">{tag}</span>}
+                  >
+                    <span class="search-token-key">{tag.slice(0, eq + 1)}</span>
+                    <span class="search-token-value">
+                      {tag.slice(eq + 1)}
+                    </span>
+                  </Show>
+                </span>
+              );
+            }}
+          </For>
           <Show when={props.webhook()}>
             <span
               class="search-token webhook-pill"
@@ -1796,26 +2011,6 @@ function EventsView(props) {
                   <path d="m6 9 6 6 6-6" />
                 </svg>
               </button>
-              <button
-                type="button"
-                class="search-token-remove"
-                aria-label={`Remove webhook filter ${props.webhook()}`}
-                onClick={removeWebhook}
-              >
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.2"
-                  stroke-linecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M18 6 6 18" />
-                  <path d="m6 6 12 12" />
-                </svg>
-              </button>
             </span>
           </Show>
           <Show when={inputValue()}>
@@ -1845,6 +2040,8 @@ function EventsView(props) {
             when={
               props.webhook() ||
               props.range() !== DEFAULT_RANGE ||
+              statusFilter() !== DEFAULT_STATUS ||
+              networkTags().length > 0 ||
               !!inputValue().trim()
             }
           >
