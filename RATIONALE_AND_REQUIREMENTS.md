@@ -143,7 +143,7 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 
 **`group_resolutions`** shall store `(webhook_key, summary)` primary key, `resolved_at`, and `resolved_upto` (the highest event id covered by resolution). `webhook_key = -1` represents legacy events with no webhook attribution (`webhook_id IS NULL`); deleted webhooks keep their id as the group key.
 
-Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`/summary, and event webhook ownership.
+Indexes shall exist on `events(received_at DESC)`, `events(webhook_id, summary)` for grouped lookup, and `events(webhook_id)` for event webhook ownership. Missing indexes shall be created idempotently on startup for both new and existing databases.
 
 ### 3.2 Storage invariants
 
@@ -151,6 +151,9 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
 - An existing non-null `network` value shall never be overwritten, including non-object values.
 - New events shall store the decoded raw body in `body_original`.
 - Legacy database upgrades shall be one-shot, guarded by persisted settings, and idempotent on repeated startup:
+  - Decoding a stored event body for migration shall use valid `body_json` when present and otherwise parse `body_text` as JSON or text.
+  - Initialization with an empty `events` table shall record all one-shot event migration markers immediately and skip event payload/summary/network table scans; webhook migration/default webhook creation and schema/index upgrades shall still run.
+  - Payload normalization shall run before summary recomputation. When payload migration runs, it shall recompute summaries from the normalized payloads and record the summary migration marker so the standalone summary pass is skipped; the standalone summary migration shall run only when payloads are already migrated but the summary marker is absent.
   - Upgrading legacy normalized payloads shall produce `name`, `message`, and merged `parameters` without dropping `severity` or other sender fields.
   - Before rewriting a pre-existing row's `body_text`/`body_json`, the pre-rewrite body text shall be captured in `body_original` when that column is empty.
   - Rows in databases that already passed a migration shall not have historical data fabricated.
@@ -514,7 +517,7 @@ The repository shall include a runnable stdlib test suite covering at minimum:
 - Fresh initialization creates storage and default webhook/MCP token.
 - Intake validation and defaults: unknown token returns `404`, empty body returns `400`, bodies over 65,536 bytes return `413` without storage, exactly 65,536 bytes are accepted with `202` and the `{"ok": true, "event_id": <id>}` response shape, content type defaults to `application/octet-stream`, `source_ip` ignores `X-Forwarded-For` by default using the socket peer, and `source_ip` uses the first `X-Forwarded-For` entry when `TRUST_FORWARDED_FOR` is truthy. Also valid JSON/text event storage; atomic intake token validation/insertion covering valid attribution, stale tokens after rotation, soft-deleted webhook tokens, and tokens rotated or deleted between initial lookup and insert storing no event and no dangling `webhook_id`.
 - Network derivation at ingest, summary parity with backfilled rows, preservation of existing/non-dict network values, unrelated payloads not becoming network events, and network filtering/value listing.
-- Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases.
+- Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases, immediate migration marker initialization and scan skipping on an empty `events` table, payload-before-summary migration ordering with standalone summary migration when only its marker is missing, and grouped lookup `events(webhook_id, summary)` index creation on fresh and existing databases.
 - Schema cleanup migration: a legacy `events.group_key` column/index is removed on startup without altering stored event rows and remaining idempotent across restarts.
 - Atomic webhook soft deletion: not-found (including already deleted), last-webhook refusal, deletion preserving event `webhook_id` and display name, deleted webhook exclusion from active lists/counts and token lookup/rotation, schema upgrade adding `deleted_at`, and concurrent deletion leaving exactly one active webhook.
 - Event grouping by `(webhook_id, summary)`, search tokens (`status:`, `network:` existence/value/quoted value/unknown-key handling), free-text summary/subtitle-only matching with multi-term AND and non-matching of payload body, source IP, content type, and webhook name, event `webhook_id` filtering (positive id, `-1` for null legacy events, omitted for all), group status tokens and `status_counts`, `/api/groups` status validation, event time-range filtering including `hour`/`1hour` aliases, group history isolation for duplicate webhook names and soft-deleted webhooks, resolve/unresolve/reopen behavior (including `resolved_upto`), and API/MCP auth.

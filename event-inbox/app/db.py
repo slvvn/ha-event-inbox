@@ -126,6 +126,16 @@ def _migrate_webhooks(conn: sqlite3.Connection) -> None:
     _set_setting(conn, "webhooks_migrated", "1")
 
 
+def _decode_event_body(body_text: str, body_json: str | None) -> tuple[Any, bool]:
+    """Decode a stored event body, preferring valid body_json over body_text."""
+    if body_json is not None:
+        try:
+            return json.loads(body_json), True
+        except Exception:
+            pass
+    return extract.parse_json_text(body_text or "")
+
+
 def _migrate_summaries(conn: sqlite3.Connection) -> None:
     """Recompute stored summaries once after the title extraction rule changes."""
     if _get_setting(conn, "summary_rule_name_policy") == "1":
@@ -133,15 +143,7 @@ def _migrate_summaries(conn: sqlite3.Connection) -> None:
     rows = conn.execute("SELECT id, body_text, body_json FROM events").fetchall()
     for row in rows:
         body_text = row["body_text"] or ""
-        body_json = row["body_json"]
-        if body_json is not None:
-            try:
-                parsed = json.loads(body_json)
-                is_json = True
-            except Exception:
-                is_json, parsed = extract.parse_json_text(body_text)
-        else:
-            is_json, parsed = extract.parse_json_text(body_text)
+        parsed, is_json = _decode_event_body(body_text, row["body_json"])
         summary, subtitle = extract.build_summary(parsed, body_text, is_json)
         conn.execute(
             "UPDATE events SET summary = ?, subtitle = ? WHERE id = ?",
@@ -174,27 +176,24 @@ def _normalize_payload(parsed: Any, is_json: bool, body_text: str) -> dict[str, 
     return {"name": name, "message": "", "parameters": {}}
 
 
-def _migrate_payloads(conn: sqlite3.Connection) -> None:
-    """Normalize stored payloads to name/message/parameters once."""
+def _migrate_payloads(conn: sqlite3.Connection) -> bool:
+    """Normalize stored payloads to name/message/parameters once.
+
+    Returns True when this migration ran; in that case summaries were
+    recomputed from the normalized payloads, so the standalone summary
+    migration is satisfied and marked done as well.
+    """
     if _get_setting(conn, "payload_rule_forward_v2") == "1":
-        return
+        return False
     rows = conn.execute(
         "SELECT id, body_text, body_json, body_original FROM events"
     ).fetchall()
     for row in rows:
         body_text = row["body_text"] or ""
-        body_json = row["body_json"]
         original = (
             row["body_original"] if row["body_original"] is not None else body_text
         )
-        if body_json is not None:
-            try:
-                parsed = json.loads(body_json)
-                is_json = True
-            except Exception:
-                is_json, parsed = extract.parse_json_text(body_text)
-        else:
-            is_json, parsed = extract.parse_json_text(body_text)
+        parsed, is_json = _decode_event_body(body_text, row["body_json"])
         normalized = _normalize_payload(parsed, is_json, body_text)
         encoded = json.dumps(normalized, ensure_ascii=False, separators=(",", ":"))
         summary, subtitle = extract.build_summary(normalized, encoded, True)
@@ -208,6 +207,8 @@ def _migrate_payloads(conn: sqlite3.Connection) -> None:
             (encoded, encoded, original, summary, subtitle, row["id"]),
         )
     _set_setting(conn, "payload_rule_forward_v2", "1")
+    _set_setting(conn, "summary_rule_name_policy", "1")
+    return True
 
 
 def _derive_network(params: Any) -> dict[str, Any]:
@@ -244,12 +245,9 @@ def _backfill_network_payloads(conn: sqlite3.Connection, setting_key: str) -> No
         "SELECT id, body_text, body_json, body_original FROM events"
     ).fetchall()
     for row in rows:
-        raw_json = row["body_json"]
-        if not raw_json:
-            continue
-        try:
-            parsed = json.loads(raw_json)
-        except Exception:
+        body_text = row["body_text"] or ""
+        parsed, is_json = _decode_event_body(body_text, row["body_json"])
+        if not is_json:
             continue
         network = _derive_payload_network(parsed)
         if not network:
@@ -257,7 +255,7 @@ def _backfill_network_payloads(conn: sqlite3.Connection, setting_key: str) -> No
         original = (
             row["body_original"]
             if row["body_original"] is not None
-            else (row["body_text"] or "")
+            else body_text
         )
         parsed["network"] = network
         encoded = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
@@ -345,11 +343,27 @@ def init_db() -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_events_webhook_id ON events(webhook_id)"
         )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_webhook_summary "
+            "ON events(webhook_id, summary)"
+        )
         _migrate_webhooks(conn)
-        _migrate_summaries(conn)
-        _migrate_payloads(conn)
-        _migrate_network_payloads(conn)
-        _migrate_network_payloads_v2(conn)
+        has_events = (
+            conn.execute("SELECT 1 FROM events LIMIT 1").fetchone() is not None
+        )
+        if not has_events:
+            # Nothing to scan or rewrite on a fresh database; record the
+            # one-shot event migrations immediately.
+            _set_setting(conn, "summary_rule_name_policy", "1")
+            _set_setting(conn, "payload_rule_forward_v2", "1")
+            _set_setting(conn, "network_rule_v1", "1")
+            _set_setting(conn, "network_rule_v2", "1")
+        else:
+            payload_migrated = _migrate_payloads(conn)
+            if not payload_migrated:
+                _migrate_summaries(conn)
+            _migrate_network_payloads(conn)
+            _migrate_network_payloads_v2(conn)
         conn.commit()
     finally:
         conn.close()
