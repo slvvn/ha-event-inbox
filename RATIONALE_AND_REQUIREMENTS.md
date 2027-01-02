@@ -186,7 +186,7 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
   - last active webhook → HTTP `400` `"Keep at least one webhook"` / MCP `ValueError("Keep at least one webhook")`
   - success → HTTP `{"ok": true}` / MCP `{"ok": true, "deleted_id": <id>}`
 - Concurrent delete attempts shall never leave zero active webhooks.
-- Rotating the MCP token shall write a new random token atomically to the token file with `0600` permissions; the old token shall immediately stop authenticating.
+- Rotating the MCP token shall write a new random token atomically to the token file with `0600` permissions; the old token shall immediately stop authenticating. Token creation and rotation shall be serialized so each returned token is the one persisted, using a unique temporary file in the token directory with owner-only permissions and atomic replacement.
 
 ---
 
@@ -494,7 +494,7 @@ Tools:
 - All SQL values shall be parameterized; dynamic network field names shall come only from the fixed allowlist; LIKE patterns escape `%`, `_`, and `\\`.
 - `network`/`petkit` JSON access shall guard invalid JSON before calling JSON functions.
 - Deleting a webhook and enforcing the last-active-webhook invariant shall be atomic (`BEGIN IMMEDIATE`), with rollback on error and connection closure in `finally`; deletion shall soft-delete via `deleted_at` and preserve event `webhook_id`/name attribution. Deleted webhook tokens shall be rejected by intake and token rotation, and deleted webhooks shall be excluded from active lists and counts.
-- MCP auth shall fail closed and use constant-time token comparison; MCP token rotation shall write owner-only files atomically (temp file + replace).
+- MCP auth shall fail closed and use constant-time token comparison; MCP token creation and rotation shall be serialized and write owner-only files atomically using a unique temporary file in the same directory and replace, so concurrent requests cannot race on a shared temporary path and each returned token is the one persisted.
 - Event payload rendering shall escape untrusted HTML in JSON highlighting and text; no `eval`/raw HTML injection of payload content.
 - Migrations shall never fabricate `body_original`, never overwrite non-null `body_original`, and remain idempotent across restarts.
 - Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server. Event deletion via retention cleanup or pruning shall remove orphaned group resolutions for groups with no remaining events while preserving unrelated resolutions.

@@ -7,6 +7,8 @@ import os
 import re
 import secrets
 import sqlite3
+import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -389,13 +391,34 @@ def init_db() -> None:
 # --- MCP token -----------------------------------------------------------
 
 
+_MCP_TOKEN_LOCK = threading.Lock()
+
+
 def _write_token_file(path: str, token: str) -> None:
     ensure_data_dir()
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(token)
-    os.replace(tmp, path)
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(
+        prefix=os.path.basename(path) + ".", suffix=".tmp", dir=directory
+    )
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd = -1
+            fh.write(token)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     try:
         os.chmod(path, 0o600)
     except OSError:
@@ -411,17 +434,19 @@ def read_mcp_token() -> str:
 
 
 def ensure_mcp_token() -> str:
-    token = read_mcp_token()
-    if len(token) < 32:
-        token = new_token()
-        _write_token_file(MCP_TOKEN_PATH, token)
-    return token
+    with _MCP_TOKEN_LOCK:
+        token = read_mcp_token()
+        if len(token) < 32:
+            token = new_token()
+            _write_token_file(MCP_TOKEN_PATH, token)
+        return token
 
 
 def rotate_mcp_token() -> str:
-    token = new_token()
-    _write_token_file(MCP_TOKEN_PATH, token)
-    return token
+    with _MCP_TOKEN_LOCK:
+        token = new_token()
+        _write_token_file(MCP_TOKEN_PATH, token)
+        return token
 
 
 # --- webhooks ------------------------------------------------------------

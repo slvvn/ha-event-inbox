@@ -9,6 +9,7 @@ import os
 import stat
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -412,6 +413,48 @@ class SettingsPruneAuthTest(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(len(inner.scopes), 2)
+
+    def test_mcp_token_concurrent_rotation_is_race_safe(self) -> None:
+        returned: list[str] = []
+        errors: list[BaseException] = []
+        results_lock = threading.Lock()
+
+        def worker(index: int) -> None:
+            try:
+                if index % 2 == 0:
+                    token = db.rotate_mcp_token()
+                else:
+                    token = db.ensure_mcp_token()
+                with results_lock:
+                    returned.append(token)
+            except BaseException as exc:
+                with results_lock:
+                    errors.append(exc)
+
+        threads = [
+            threading.Thread(target=worker, args=(index,))
+            for index in range(32)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(returned), 32)
+        for token in returned:
+            self.assertGreaterEqual(len(token), 32)
+        final = db.read_mcp_token()
+        self.assertGreaterEqual(len(final), 32)
+        self.assertIn(final, returned)
+        mode = stat.S_IMODE(os.stat(db.MCP_TOKEN_PATH).st_mode)
+        self.assertEqual(mode, 0o600)
+        leftovers = [
+            name
+            for name in os.listdir(self.tmp.name)
+            if name != "mcp_token" and "mcp_token" in name
+        ]
+        self.assertEqual(leftovers, [])
 
     def test_mcp_auth_fails_closed_without_token_file(self) -> None:
         token = db.read_mcp_token()
