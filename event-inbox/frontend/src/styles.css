@@ -273,10 +273,21 @@ a:hover {
 .toolbar .btn {
   height: 42px;
 }
-.toolbar select.toolbar-range,
-.toolbar select.toolbar-status {
+.toolbar select.toolbar-range {
   border-radius: 9px;
   padding: 0 10px;
+}
+.status-pill .search-pill-dot {
+  background: var(--warn);
+}
+.status-pill.resolved .search-pill-dot {
+  background: var(--ok-ink);
+}
+.status-pill.all {
+  color: var(--muted);
+}
+.status-pill.all .search-pill-dot {
+  background: var(--faint);
 }
 .search-token {
   order: 1;

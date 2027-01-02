@@ -32,6 +32,11 @@ const RANGES = ["all", "1h", "1", "7", "30"];
 const DEFAULT_RANGE = "7";
 const STATUSES = ["unresolved", "resolved", "all"];
 const DEFAULT_STATUS = "unresolved";
+const STATUS_LABELS = {
+  unresolved: "Unresolved",
+  resolved: "Resolved",
+  all: "All statuses",
+};
 const RANGE_LABELS = {
   all: "All time",
   "1h": "Last hour",
@@ -155,6 +160,22 @@ function webhookOptionHint(webhook, currentWebhook) {
     return `${webhook.count} ${webhook.count === 1 ? "event" : "events"}`;
   }
   return "Webhook";
+}
+
+function statusPickerItems(currentStatus) {
+  return STATUSES.map((value) => ({
+    kind: "status",
+    status: value,
+    label: STATUS_LABELS[value],
+    hint:
+      value === currentStatus
+        ? "✓ current"
+        : value === DEFAULT_STATUS
+          ? "default"
+          : "",
+    group: "Filter by status",
+    optionId: optionIdFor("status", value),
+  }));
 }
 
 function webhookPickerItems(webhookNames, currentWebhook) {
@@ -828,7 +849,8 @@ function EventsView(props) {
   const [inputValue, setInputValue] = createSignal(props.query());
   const [suggestOpen, setSuggestOpen] = createSignal(false);
   const [suggestIndex, setSuggestIndex] = createSignal(-1);
-  const [pickerOpen, setPickerOpen] = createSignal(false);
+  const [pickerKind, setPickerKind] = createSignal("");
+  const pickerOpen = () => pickerKind() !== "";
   const [tokenError, setTokenError] = createSignal("");
   const [announcement, setAnnouncement] = createSignal("");
   const [resolving, setResolving] = createSignal(new Set());
@@ -857,6 +879,12 @@ function EventsView(props) {
     )
   );
   const pickerAuto = createMemo(() => {
+    if (pickerKind() === "status") {
+      return {
+        items: statusPickerItems(props.status()),
+        emptyText: "",
+      };
+    }
     const state = webhookState();
     return {
       items:
@@ -1146,7 +1174,7 @@ function EventsView(props) {
 
   function closeMenus() {
     setSuggestOpen(false);
-    setPickerOpen(false);
+    setPickerKind("");
   }
 
   function removeWebhook() {
@@ -1346,7 +1374,15 @@ function EventsView(props) {
 
   function openWebhookPicker() {
     if (webhookState() === "error") loadWebhooks();
-    setPickerOpen(true);
+    setPickerKind("webhook");
+    setSuggestOpen(true);
+    setSuggestIndex(-1);
+    setTokenError("");
+    focusInput();
+  }
+
+  function openStatusPicker() {
+    setPickerKind("status");
     setSuggestOpen(true);
     setSuggestIndex(-1);
     setTokenError("");
@@ -1357,6 +1393,16 @@ function EventsView(props) {
     if (item.kind === "recent") {
       commitFreeText(item.query);
       closeMenus();
+      focusInput();
+      return;
+    }
+    if (item.kind === "status") {
+      setTokenError("");
+      flushNext = true;
+      props.setStatus(item.status);
+      props.setPage(1);
+      closeMenus();
+      setSuggestIndex(-1);
       focusInput();
       return;
     }
@@ -1372,7 +1418,7 @@ function EventsView(props) {
     }
     if (item.kind === "webhook") {
       setTokenError("");
-      const wasPicker = pickerOpen();
+      const wasPicker = pickerKind() === "webhook";
       flushNext = true;
       if (!item.webhook) {
         props.setWebhook("");
@@ -1396,7 +1442,7 @@ function EventsView(props) {
 
   function onSearchInput(event) {
     const value = event.currentTarget.value;
-    setPickerOpen(false);
+    setPickerKind("");
     setTokenError("");
     setInputValue(value);
     setSuggestOpen(true);
@@ -1447,7 +1493,7 @@ function EventsView(props) {
       if (event.key === "Escape") {
         event.preventDefault();
         setSuggestOpen(false);
-        setPickerOpen(false);
+        setPickerKind("");
         return;
       }
     }
@@ -1474,7 +1520,7 @@ function EventsView(props) {
         closeMenus();
       } else {
         setSuggestOpen(true);
-        setPickerOpen(false);
+        setPickerKind("");
       }
       return;
     }
@@ -1546,6 +1592,38 @@ function EventsView(props) {
             onFocus={onSearchFocus}
             onFocusOut={onSearchFocusOut}
           />
+          <span
+            class="search-token status-pill"
+            classList={{ resolved: props.status() === "resolved", all: props.status() === "all" }}
+            title={`Status: ${STATUS_LABELS[props.status()]}`}
+          >
+            <button
+              type="button"
+              class="search-pill-btn"
+              aria-haspopup="listbox"
+              aria-expanded={pickerKind() === "status"}
+              aria-label={`Change status filter, currently ${STATUS_LABELS[props.status()]}`}
+              onClick={openStatusPicker}
+            >
+              <span class="search-pill-dot" aria-hidden="true" />
+              <span class="search-token-value">
+                {STATUS_LABELS[props.status()]}
+              </span>
+              <svg
+                width="10"
+                height="10"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+          </span>
           <Show when={props.webhook()}>
             <span
               class="search-token webhook-pill"
@@ -1555,7 +1633,7 @@ function EventsView(props) {
                 type="button"
                 class="search-pill-btn"
                 aria-haspopup="listbox"
-                aria-expanded={pickerOpen()}
+                aria-expanded={pickerKind() === "webhook"}
                 aria-label={`Change webhook filter, currently ${props.webhook()}`}
                 onClick={openWebhookPicker}
               >
@@ -1715,19 +1793,6 @@ function EventsView(props) {
           <option value="1">Last 24 hours</option>
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
-        </select>
-        <select
-          class="control toolbar-status"
-          aria-label="Event status"
-          value={props.status()}
-          onChange={(event) => {
-            props.setStatus(event.currentTarget.value);
-            props.setPage(1);
-          }}
-        >
-          <option value="unresolved">Unresolved</option>
-          <option value="resolved">Resolved</option>
-          <option value="all">All statuses</option>
         </select>
       </div>
 
