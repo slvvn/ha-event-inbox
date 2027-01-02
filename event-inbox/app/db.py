@@ -739,7 +739,11 @@ def list_groups(
             f"""
             SELECT g.summary, g.webhook_id, g.webhook_name, g.event_count,
                    g.first_seen, g.last_seen, g.latest_event_id,
-                   e.subtitle, e.content_type, e.source_ip
+                   e.subtitle, e.content_type, e.source_ip,
+                   CASE WHEN json_valid(e.body_json) THEN
+                        CASE WHEN json_type(e.body_json, '$.network') = 'object'
+                             THEN 1 ELSE 0 END
+                        ELSE 0 END AS is_network
             FROM (
                 SELECT e.summary AS summary,
                        e.webhook_id AS webhook_id,

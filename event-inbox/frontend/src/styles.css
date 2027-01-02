@@ -17,6 +17,7 @@
   --primary: #026aa7;
   --primary-hover: #01527f;
   --ok: #4caf50;
+  --ok-ink: #2e7d32;
   --warn: #8a5300;
   --danger: #c62828;
   --code-bg: #1c1c1c;
@@ -48,6 +49,7 @@
   --accent-soft: rgba(3, 169, 244, 0.18);
   --accent-ink: #4fc3f7;
   --ok: #66bb6a;
+  --ok-ink: #81c784;
   --warn: #ffb74d;
   --danger: #e57373;
   --code-bg: #0d0d0d;
@@ -626,6 +628,10 @@ input.control:focus {
   font-weight: 700;
   background: var(--accent-soft);
   color: var(--accent-ink);
+}
+.kind-dot.network {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  color: var(--ok-ink);
 }
 .kind-dot.text {
   background: color-mix(in srgb, var(--warn) 15%, transparent);

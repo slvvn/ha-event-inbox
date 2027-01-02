@@ -571,6 +571,17 @@ function ChevronRightIcon() {
   );
 }
 
+function NetworkIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="9" y="3" width="6" height="6" rx="1.2" />
+      <rect x="3" y="15" width="6" height="6" rx="1.2" />
+      <rect x="15" y="15" width="6" height="6" rx="1.2" />
+      <path d="M12 9v3M6 15v-1.5h12V15" />
+    </svg>
+  );
+}
+
 function CodeIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1747,7 +1758,7 @@ function EventsView(props) {
             >
               <For each={items()}>
                 {(group) => {
-                  const kind = kindOf(group.content_type);
+                  const kind = group.is_network ? "network" : kindOf(group.content_type);
                   const badge = kind === "json" ? "{ }" : kind === "text" ? "TXT" : "…";
                   const href = `events/${group.latest_event_id}`;
                   const histogram = group.histogram || [];
@@ -1766,10 +1777,17 @@ function EventsView(props) {
                       <div class="row-main">
                         <span
                           class="kind-dot"
-                          classList={{ text: kind === "text", other: kind === "other" }}
+                          classList={{
+                            network: kind === "network",
+                            text: kind === "text",
+                            other: kind === "other",
+                          }}
                           aria-hidden="true"
+                          title={kind === "network" ? "Network event" : undefined}
                         >
-                          {badge}
+                          <Show when={kind === "network"} fallback={badge}>
+                            <NetworkIcon />
+                          </Show>
                         </span>
                         <div class="row-title">
                           <div class="row-summary-line">
