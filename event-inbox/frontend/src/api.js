@@ -47,6 +47,14 @@ export const api = {
     const qs = eventParams(options);
     return request("api/groups" + (qs ? "?" + qs : ""));
   },
+  networkValues({ key = "", range = "", webhook = "" } = {}) {
+    const params = new URLSearchParams();
+    if (key) params.set("key", key);
+    if (range && range !== "all") params.set("range", range);
+    if (webhook) params.set("webhook", webhook);
+    const qs = params.toString();
+    return request("api/network/values" + (qs ? "?" + qs : ""));
+  },
   event(id) {
     return request("api/events/" + encodeURIComponent(id));
   },

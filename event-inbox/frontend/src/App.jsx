@@ -234,7 +234,8 @@ function buildSearchAutocomplete(
   webhookNames,
   webhookState,
   currentWebhook,
-  recentSearches
+  recentSearches,
+  networkValueState
 ) {
   if (!value.trim()) {
     const items = [
@@ -294,7 +295,70 @@ function buildSearchAutocomplete(
   if (key === "network") {
     const val = fragment.slice(colon + 1);
     if (val.includes("=")) {
-      return { open: false, items: [] };
+      const eq = val.indexOf("=");
+      const fieldKey = val.slice(0, eq).toLowerCase();
+      if (!NETWORK_KEYS.has(fieldKey)) {
+        return { open: false, items: [] };
+      }
+      const rawPartial = val.slice(eq + 1);
+      if (rawPartial.startsWith('"')) {
+        if (rawPartial.length > 1 && rawPartial.endsWith('"')) {
+          return { open: false, items: [] };
+        }
+        if (rawPartial.includes('"', 1)) {
+          return { open: false, items: [] };
+        }
+      } else if (rawPartial.includes('"')) {
+        return { open: false, items: [] };
+      }
+      const partial = (
+        rawPartial.startsWith('"') ? rawPartial.slice(1) : rawPartial
+      ).toLowerCase();
+      const state = networkValueState;
+      if (!state || state.key !== fieldKey) {
+        return { open: true, items: [], emptyText: "Loading values…" };
+      }
+      if (state.error) {
+        return { open: true, items: [], emptyText: state.error };
+      }
+      if (state.loading && state.values.length === 0) {
+        return { open: true, items: [], emptyText: "Loading values…" };
+      }
+      const matches = state.values
+        .filter(
+          (entry) =>
+            !String(entry.value).includes('"') &&
+            String(entry.value).toLowerCase().includes(partial)
+        )
+        .map((entry, index) => ({
+          entry,
+          index,
+          score: String(entry.value).toLowerCase().startsWith(partial) ? 0 : 1,
+        }))
+        .sort(
+          (a, b) =>
+            a.score - b.score ||
+            (b.entry.count || 0) - (a.entry.count || 0) ||
+            a.index - b.index
+        );
+      const items = matches.map(({ entry }) => ({
+        kind: "network-value",
+        key: fieldKey,
+        value: String(entry.value),
+        label: String(entry.value),
+        hint: `${entry.count} ${entry.count === 1 ? "event" : "events"}`,
+        group: `Values for ${fieldKey}`,
+        optionId: optionIdFor("network-value", `${fieldKey}-${entry.value}`),
+      }));
+      return {
+        open: true,
+        items,
+        emptyText: items.length
+          ? ""
+          : partial
+            ? `No values matching "${partial}"`
+            : "No values available",
+      };
     }
     const q = val.toLowerCase();
     const score = (name) => {
@@ -882,6 +946,12 @@ function EventsView(props) {
   const [tokenError, setTokenError] = createSignal("");
   const [announcement, setAnnouncement] = createSignal("");
   const [resolving, setResolving] = createSignal(new Set());
+  const [networkValues, setNetworkValues] = createSignal({
+    key: "",
+    loading: false,
+    error: "",
+    values: [],
+  });
   const queryClient = useQueryClient();
   const [debounced, setDebounced] = createSignal({
     q: props.query().trim(),
@@ -891,6 +961,8 @@ function EventsView(props) {
   });
   let debounceTimer;
   let busyTimer;
+  let valueTimer;
+  let valueRequestId = 0;
   let firstRun = true;
   let flushNext = false;
   let suppressFocusMenu = false;
@@ -902,7 +974,8 @@ function EventsView(props) {
       webhookNames(),
       webhookState(),
       props.webhook(),
-      recentSearches()
+      recentSearches(),
+      networkValues()
     )
   );
   const pickerAuto = createMemo(() => {
@@ -962,6 +1035,50 @@ function EventsView(props) {
           ?.scrollIntoView({ block: "nearest" });
       }
     });
+  });
+
+  createEffect(() => {
+    const text = inputValue();
+    const fragment = currentFragment(text);
+    const match = fragment.match(/^network:([A-Za-z0-9_]+)=/i);
+    const key = match ? match[1].toLowerCase() : "";
+    clearTimeout(valueTimer);
+    if (!key || !NETWORK_KEYS.has(key)) {
+      valueRequestId += 1;
+      setNetworkValues({ key: "", loading: false, error: "", values: [] });
+      return;
+    }
+    const range = props.range();
+    const webhook = props.webhook();
+    const requestId = ++valueRequestId;
+    setNetworkValues((prev) => ({
+      key,
+      loading: true,
+      error: "",
+      values: prev.key === key ? prev.values : [],
+    }));
+    valueTimer = setTimeout(() => {
+      api
+        .networkValues({ key, range, webhook })
+        .then((res) => {
+          if (requestId !== valueRequestId) return;
+          setNetworkValues({
+            key,
+            loading: false,
+            error: "",
+            values: res?.values || [],
+          });
+        })
+        .catch(() => {
+          if (requestId !== valueRequestId) return;
+          setNetworkValues({
+            key,
+            loading: false,
+            error: "Couldn't load values",
+            values: [],
+          });
+        });
+    }, 150);
   });
 
   createEffect(() => {
@@ -1116,6 +1233,7 @@ function EventsView(props) {
   onCleanup(() => {
     clearTimeout(debounceTimer);
     clearTimeout(busyTimer);
+    clearTimeout(valueTimer);
     document.removeEventListener("click", onDocumentClick);
     document.removeEventListener("keydown", onDocumentKeyDown);
     document.removeEventListener("pointerdown", onDocumentPointerDown);
@@ -1429,6 +1547,24 @@ function EventsView(props) {
       setSuggestIndex(-1);
       setSuggestOpen(true);
       searchInput?.focus();
+      return;
+    }
+    if (item.kind === "network-value") {
+      setTokenError("");
+      const tokenValue = /\s/.test(item.value)
+        ? `"${item.value}"`
+        : item.value;
+      const next = replaceFragment(
+        inputValue(),
+        `network:${item.key}=${tokenValue} `
+      );
+      flushNext = true;
+      setInputValue(next);
+      setCommittedQuery(next.trim());
+      props.setPage(1);
+      closeMenus();
+      setSuggestIndex(-1);
+      focusInput();
       return;
     }
     if (item.kind === "network") {

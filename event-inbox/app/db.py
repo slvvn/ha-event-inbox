@@ -949,6 +949,44 @@ def list_groups(
     }
 
 
+def network_values(
+    key: str,
+    days: int | None = None,
+    hours: int | None = None,
+    webhook: str | None = None,
+) -> list[dict[str, Any]]:
+    field = (key or "").strip().lower()
+    if field not in _NETWORK_FILTER_KEYS:
+        return []
+    where_sql, params = _event_filters("", days, hours, webhook)
+    from_sql = "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
+    conditions = ["json_valid(e.body_json) = 1"]
+    if where_sql:
+        conditions.append(where_sql[len("WHERE ") :])
+    extra_where = "WHERE " + " AND ".join(conditions)
+    value_expr = (
+        "CAST(CASE WHEN json_valid(e.body_json) THEN "
+        f"json_extract(e.body_json, '$.network.{field}') END AS TEXT)"
+    )
+    with _db() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT x.value AS value, COUNT(*) AS count
+            FROM (
+                SELECT {value_expr} AS value
+                {from_sql}
+                {extra_where}
+            ) x
+            WHERE x.value IS NOT NULL AND x.value != ''
+            GROUP BY x.value
+            ORDER BY count DESC, lower(x.value) ASC
+            LIMIT 50
+            """,
+            params,
+        ).fetchall()
+    return [{"value": str(row["value"]), "count": int(row["count"])} for row in rows]
+
+
 def get_event(event_id: int) -> dict[str, Any] | None:
     with _db() as conn:
         row = conn.execute(

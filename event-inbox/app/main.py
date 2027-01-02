@@ -135,6 +135,19 @@ def api_groups(
     )
 
 
+@ui_app.get("/api/network/values")
+def api_network_values(
+    key: str = "",
+    range: str | None = None,
+    webhook: str | None = None,
+) -> dict[str, Any]:
+    days, hours = _parse_range(range)
+    return {
+        "key": key.strip().lower(),
+        "values": db.network_values(key, days=days, hours=hours, webhook=webhook),
+    }
+
+
 @ui_app.post("/api/events/{event_id}/resolve")
 def api_resolve_event_group(event_id: int) -> dict[str, Any]:
     result = db.set_group_resolved(event_id, True)
