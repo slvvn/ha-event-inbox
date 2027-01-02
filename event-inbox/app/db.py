@@ -148,15 +148,11 @@ def _normalize_payload(parsed: Any, is_json: bool, body_text: str) -> dict[str, 
         merged: dict[str, Any] = {}
         if isinstance(raw_params, dict):
             for key, value in raw_params.items():
-                if key != "severity":
-                    merged[key] = value
+                merged[key] = value
         elif raw_params is not None:
             merged["parameters"] = raw_params
         for key, value in parsed.items():
-            if (
-                key not in ("name", "message", "parameters", "severity")
-                and key not in merged
-            ):
+            if key not in ("name", "message", "parameters") and key not in merged:
                 merged[key] = value
         return {
             "name": parsed.get("name", ""),
@@ -175,11 +171,14 @@ def _migrate_payloads(conn: sqlite3.Connection) -> None:
     if _get_setting(conn, "payload_rule_forward_v2") == "1":
         return
     rows = conn.execute(
-        "SELECT id, body_text, body_json FROM events"
+        "SELECT id, body_text, body_json, body_original FROM events"
     ).fetchall()
     for row in rows:
         body_text = row["body_text"] or ""
         body_json = row["body_json"]
+        original = (
+            row["body_original"] if row["body_original"] is not None else body_text
+        )
         if body_json is not None:
             try:
                 parsed = json.loads(body_json)
@@ -192,8 +191,13 @@ def _migrate_payloads(conn: sqlite3.Connection) -> None:
         encoded = json.dumps(normalized, ensure_ascii=False, separators=(",", ":"))
         summary, subtitle = extract.build_summary(normalized, encoded, True)
         conn.execute(
-            "UPDATE events SET body_text = ?, body_json = ?, summary = ?, subtitle = ? WHERE id = ?",
-            (encoded, encoded, summary, subtitle, row["id"]),
+            """
+            UPDATE events
+            SET body_text = ?, body_json = ?, body_original = ?,
+                summary = ?, subtitle = ?
+            WHERE id = ?
+            """,
+            (encoded, encoded, original, summary, subtitle, row["id"]),
         )
     _set_setting(conn, "payload_rule_forward_v2", "1")
 
@@ -260,7 +264,9 @@ def _derive_payload_network(parsed: Any) -> dict[str, Any]:
 def _backfill_network_payloads(conn: sqlite3.Connection, setting_key: str) -> None:
     if _get_setting(conn, setting_key) == "1":
         return
-    rows = conn.execute("SELECT id, body_json FROM events").fetchall()
+    rows = conn.execute(
+        "SELECT id, body_text, body_json, body_original FROM events"
+    ).fetchall()
     for row in rows:
         raw_json = row["body_json"]
         if not raw_json:
@@ -272,12 +278,22 @@ def _backfill_network_payloads(conn: sqlite3.Connection, setting_key: str) -> No
         network = _derive_payload_network(parsed)
         if not network:
             continue
+        original = (
+            row["body_original"]
+            if row["body_original"] is not None
+            else (row["body_text"] or "")
+        )
         parsed["network"] = network
         encoded = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
         summary, subtitle = extract.build_summary(parsed, encoded, True)
         conn.execute(
-            "UPDATE events SET body_text = ?, body_json = ?, summary = ?, subtitle = ? WHERE id = ?",
-            (encoded, encoded, summary, subtitle, row["id"]),
+            """
+            UPDATE events
+            SET body_text = ?, body_json = ?, body_original = ?,
+                summary = ?, subtitle = ?
+            WHERE id = ?
+            """,
+            (encoded, encoded, original, summary, subtitle, row["id"]),
         )
     _set_setting(conn, setting_key, "1")
 
@@ -308,6 +324,7 @@ def init_db() -> None:
                 size_bytes INTEGER NOT NULL,
                 body_text TEXT NOT NULL,
                 body_json TEXT,
+                body_original TEXT,
                 summary TEXT NOT NULL,
                 subtitle TEXT,
                 group_key TEXT
@@ -340,6 +357,8 @@ def init_db() -> None:
         }
         if "webhook_id" not in columns:
             conn.execute("ALTER TABLE events ADD COLUMN webhook_id INTEGER")
+        if "body_original" not in columns:
+            conn.execute("ALTER TABLE events ADD COLUMN body_original TEXT")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_events_webhook_id ON events(webhook_id)"
         )
@@ -550,8 +569,9 @@ def insert_event(
             """
             INSERT INTO events
                 (received_at, source_ip, content_type, size_bytes,
-                 body_text, body_json, summary, subtitle, webhook_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 body_text, body_json, body_original, summary, subtitle,
+                 webhook_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 received_at,
@@ -560,6 +580,7 @@ def insert_event(
                 len(body),
                 text,
                 body_json,
+                text,
                 summary,
                 subtitle,
                 webhook_id,
