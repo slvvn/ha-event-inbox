@@ -248,9 +248,17 @@ def _derive_network(params: Any) -> dict[str, Any]:
     return network
 
 
-def _migrate_network_payloads(conn: sqlite3.Connection) -> None:
-    """Add a structured network object to existing payloads when derivable."""
-    if _get_setting(conn, "network_rule_v1") == "1":
+def _derive_payload_network(parsed: Any) -> dict[str, Any]:
+    """Derive network fields from parameters when network is absent or null."""
+    if not isinstance(parsed, dict):
+        return {}
+    if parsed.get("network") is not None:
+        return {}
+    return _derive_network(parsed.get("parameters"))
+
+
+def _backfill_network_payloads(conn: sqlite3.Connection, setting_key: str) -> None:
+    if _get_setting(conn, setting_key) == "1":
         return
     rows = conn.execute("SELECT id, body_json FROM events").fetchall()
     for row in rows:
@@ -261,9 +269,7 @@ def _migrate_network_payloads(conn: sqlite3.Connection) -> None:
             parsed = json.loads(raw_json)
         except Exception:
             continue
-        if not isinstance(parsed, dict) or isinstance(parsed.get("network"), dict):
-            continue
-        network = _derive_network(parsed.get("parameters"))
+        network = _derive_payload_network(parsed)
         if not network:
             continue
         parsed["network"] = network
@@ -273,7 +279,17 @@ def _migrate_network_payloads(conn: sqlite3.Connection) -> None:
             "UPDATE events SET body_text = ?, body_json = ?, summary = ?, subtitle = ? WHERE id = ?",
             (encoded, encoded, summary, subtitle, row["id"]),
         )
-    _set_setting(conn, "network_rule_v1", "1")
+    _set_setting(conn, setting_key, "1")
+
+
+def _migrate_network_payloads(conn: sqlite3.Connection) -> None:
+    """Add a structured network object to existing payloads when derivable."""
+    _backfill_network_payloads(conn, "network_rule_v1")
+
+
+def _migrate_network_payloads_v2(conn: sqlite3.Connection) -> None:
+    """Backfill network objects for rows that missed the v1 migration."""
+    _backfill_network_payloads(conn, "network_rule_v2")
 
 
 def init_db() -> None:
@@ -331,6 +347,7 @@ def init_db() -> None:
         _migrate_summaries(conn)
         _migrate_payloads(conn)
         _migrate_network_payloads(conn)
+        _migrate_network_payloads_v2(conn)
         conn.commit()
     finally:
         conn.close()
@@ -520,6 +537,10 @@ def insert_event(
     received_at = received_at or now_utc()
     text = body.decode("utf-8", errors="replace")
     is_json, parsed = extract.parse_json_text(text)
+    if is_json and isinstance(parsed, dict):
+        network = _derive_payload_network(parsed)
+        if network:
+            parsed["network"] = network
     summary, subtitle = extract.build_summary(parsed, text, is_json)
     body_json = (
         json.dumps(parsed, ensure_ascii=False, separators=(",", ":")) if is_json else None
