@@ -2087,16 +2087,6 @@ function EventsView(props) {
                         onMouseEnter={() => setSuggestIndex(index())}
                         onClick={() => chooseSuggestion(item)}
                       >
-                        <Show
-                          when={
-                            index() === 0 ||
-                            suggestions()[index() - 1]?.group !== item.group
-                          }
-                        >
-                          <span class="search-suggest-group">
-                            {item.group}
-                          </span>
-                        </Show>
                         <div class="search-suggest-row">
                           <span
                             class="search-suggest-main"

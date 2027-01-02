@@ -407,13 +407,6 @@ a:hover {
     background-color 0.12s ease,
     box-shadow 0.12s ease;
 }
-.search-suggest-group {
-  display: block;
-  margin-bottom: 3px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
 .search-suggest-row {
   display: flex;
   align-items: center;
