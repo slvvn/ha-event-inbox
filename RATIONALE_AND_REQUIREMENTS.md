@@ -152,7 +152,7 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
   - Before rewriting a pre-existing row's `body_text`/`body_json`, the pre-rewrite body text shall be captured in `body_original` when that column is empty.
   - Rows in databases that already passed a migration shall not have historical data fabricated.
   - Missing `network` objects shall be backfilled from `parameters` for legacy rows without overwriting existing values.
-- Existing databases shall gain missing schema columns, including `webhooks.deleted_at`, through idempotent `ALTER TABLE` upgrades on startup.
+- Existing databases shall gain missing schema columns, including `webhooks.deleted_at`, through idempotent `ALTER TABLE` upgrades on startup, and shall drop obsolete schema elements such as a legacy `events.group_key` column and its index without altering stored event rows.
 - Deleting a webhook shall only set `webhooks.deleted_at`; events shall retain their `webhook_id`, and event/group queries shall continue to resolve the deleted webhook's name for display and attribution.
 - Retention deletion shall remove expired events; it need not rewrite `group_resolutions`.
 
@@ -510,6 +510,7 @@ The repository shall include a runnable stdlib test suite covering at minimum:
 - Intake validation (size, empty body, unknown token) and valid JSON/text event storage; atomic intake token validation/insertion covering valid attribution, stale tokens after rotation, soft-deleted webhook tokens, and tokens rotated or deleted between initial lookup and insert storing no event and no dangling `webhook_id`.
 - Network derivation at ingest, summary parity with backfilled rows, preservation of existing/non-dict network values, unrelated payloads not becoming network events, and network filtering/value listing.
 - Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases.
+- Schema cleanup migration: a legacy `events.group_key` column/index is removed on startup without altering stored event rows and remaining idempotent across restarts.
 - Atomic webhook soft deletion: not-found (including already deleted), last-webhook refusal, deletion preserving event `webhook_id` and display name, deleted webhook exclusion from active lists/counts and token lookup/rotation, schema upgrade adding `deleted_at`, and concurrent deletion leaving exactly one active webhook.
 - Event grouping, search tokens (`status:`, `network:`), free-text summary/subtitle-only matching, event `webhook_id` filtering (positive id, `-1` for null legacy events, omitted for all), group history isolation for duplicate webhook names and soft-deleted webhooks, resolve/unresolve/reopen behavior, and API/MCP auth as feasible.
 - Event group history aggregate endpoint: 404 for missing events, unfiltered total/first/last seen, ordering and neighbor ids including timestamp ties, duplicate-name webhook isolation, soft-deleted webhook attribution, histogram bucket bounds/sums, network distribution labels/order/counts, plain-text/malformed group members, and responses excluding payload bodies and event lists.

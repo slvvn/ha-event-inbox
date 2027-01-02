@@ -62,8 +62,9 @@ class WebhookDeleteTest(unittest.TestCase):
         self.assertEqual(db.count_webhooks(), 1)
 
     def test_deleting_only_webhook_refused_and_remains(self) -> None:
-        default_id = db.default_webhook_id()
-        self.assertIsNotNone(default_id)
+        webhooks = db.list_webhooks()
+        self.assertEqual(len(webhooks), 1)
+        default_id = int(webhooks[0]["id"])
         status = db.delete_webhook(default_id)
         self.assertEqual(status, "last_webhook")
         self.assertIsNotNone(db.get_webhook(default_id))
@@ -159,8 +160,8 @@ class WebhookDeleteTest(unittest.TestCase):
         self.assertEqual([item["name"] for item in db.list_webhooks()], ["Existing"])
 
     def test_concurrent_delete_leaves_exactly_one_webhook(self) -> None:
+        first_id = int(db.list_webhooks()[0]["id"])
         second = db.create_webhook("Second")
-        first_id = int(db.default_webhook_id())
         second_id = int(second["id"])
 
         barrier = threading.Barrier(2)

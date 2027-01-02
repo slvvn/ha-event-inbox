@@ -332,8 +332,7 @@ def init_db() -> None:
                 body_json TEXT,
                 body_original TEXT,
                 summary TEXT NOT NULL,
-                subtitle TEXT,
-                group_key TEXT
+                subtitle TEXT
             );
             CREATE TABLE IF NOT EXISTS webhooks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -355,13 +354,14 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_events_received_at
                 ON events(received_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_events_group_key
-                ON events(group_key);
             """
         )
         columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(events)").fetchall()
         }
+        if "group_key" in columns:
+            conn.execute("DROP INDEX IF EXISTS idx_events_group_key")
+            conn.execute("ALTER TABLE events DROP COLUMN group_key")
         if "webhook_id" not in columns:
             conn.execute("ALTER TABLE events ADD COLUMN webhook_id INTEGER")
         if "body_original" not in columns:
@@ -539,14 +539,6 @@ def count_webhooks() -> int:
             "SELECT COUNT(*) AS c FROM webhooks WHERE deleted_at IS NULL"
         ).fetchone()
     return int(row["c"])
-
-
-def default_webhook_id() -> int | None:
-    with _db() as conn:
-        row = conn.execute(
-            "SELECT id FROM webhooks WHERE deleted_at IS NULL ORDER BY id LIMIT 1"
-        ).fetchone()
-    return int(row["id"]) if row is not None else None
 
 
 # --- settings ------------------------------------------------------------

@@ -320,27 +320,6 @@ a:hover {
   border-radius: 50%;
   background: var(--tag-color, var(--accent));
 }
-.search-token-remove {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--muted);
-}
-.search-token-remove:hover {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-  color: var(--text);
-}
-.search-token-remove:focus-visible {
-  outline: 2px solid var(--accent-ink);
-  outline-offset: 1px;
-}
 .search-suggest {
   position: absolute;
   top: calc(100% + 6px);
@@ -701,20 +680,10 @@ input.control:focus {
   font-family: var(--mono);
   font-size: 12px;
 }
-.row-cell {
-  color: var(--muted);
-  font-size: 12.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .row-time {
   text-align: right;
   color: var(--muted);
   font-size: 12.5px;
-}
-.size {
-  font-variant-numeric: tabular-nums;
 }
 .group-head,
 .group-row {
@@ -898,64 +867,6 @@ input.control:focus {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.group-events {
-  background: var(--panel-2);
-  border-bottom: 1px solid var(--border);
-}
-.group-events:last-child {
-  border-bottom: 0;
-}
-.group-event {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 118px 52px;
-  gap: 12px;
-  align-items: center;
-  padding: 8px 16px 8px 51px;
-  border-top: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 12.5px;
-  text-decoration: none;
-}
-.group-event:hover {
-  background: var(--panel);
-  color: var(--text);
-  text-decoration: none;
-}
-.group-event-time {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-.group-event-open {
-  color: var(--accent-ink);
-  font-weight: 600;
-  text-align: right;
-  font-size: 12px;
-}
-.group-event-loading {
-  padding: 10px 16px 10px 51px;
-  border-top: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 12.5px;
-}
-.group-event-loading.error {
-  color: var(--danger);
-}
-.group-chart {
-  padding: 12px 16px 10px 51px;
-  border-top: 1px solid var(--border);
-}
-.group-chart-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-.group-chart-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-}
 .occ-spark {
   display: flex;
   align-items: stretch;
@@ -1031,25 +942,7 @@ input.control:focus {
 }
 
 /* Detail */
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12.5px;
-  font-weight: 560;
-  color: var(--muted);
-  margin-bottom: 14px;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  text-decoration: none;
-}
-.back:hover {
-  color: var(--text);
-  text-decoration: none;
-}
-.tab:focus-visible,
-.back:focus-visible {
+.tab:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
@@ -1061,9 +954,6 @@ input.control:focus {
   gap: 12px;
   margin-bottom: 16px;
   flex-wrap: wrap;
-}
-.detail-nav .back {
-  margin-bottom: 0;
 }
 .occurrence-nav {
   display: flex;
@@ -1092,11 +982,6 @@ input.control:focus {
 }
 .group-error-text strong {
   color: var(--danger);
-}
-.occurrence-count {
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .detail-head {
   display: flex;
@@ -1616,11 +1501,6 @@ pre.code {
   color: var(--muted);
   margin-top: 1px;
 }
-.divider {
-  height: 1px;
-  background: var(--border);
-  margin: 16px 0;
-}
 .note {
   color: var(--muted);
   font-size: 12px;
@@ -1863,11 +1743,6 @@ pre.code {
     grid-template-columns: 1fr auto;
     gap: 4px 10px;
   }
-  .row-cell.c-source,
-  .row-cell.c-type,
-  .row-cell.c-size {
-    display: none;
-  }
   .row-time {
     grid-column: 2;
     grid-row: 1;
@@ -1911,16 +1786,6 @@ pre.code {
     grid-column: 1 / -1;
     grid-row: 3;
     justify-content: flex-start;
-  }
-  .group-event {
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding-left: 16px;
-  }
-  .group-chart {
-    padding-left: 16px;
-  }
-  .group-event-source {
-    display: none;
   }
   .settings-grid {
     grid-template-columns: 1fr;
@@ -1968,7 +1833,6 @@ pre.code {
   .search-pill-btn {
     height: 36px;
   }
-  .search-token-remove,
   .search-clear {
     width: 44px;
     height: 44px;

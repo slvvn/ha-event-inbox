@@ -241,7 +241,6 @@ function webhookPickerItems(webhookNames, currentWebhook) {
       webhook: webhook.name,
       label: webhook.name,
       hint: webhookOptionHint(webhook, currentWebhook),
-      group: "Filter by webhook",
       optionId: optionIdFor("webhook", webhook.name),
     });
   }
@@ -280,7 +279,6 @@ function buildSearchAutocomplete(
         prefix: "network:",
         label: "network:",
         hint: "Filter by network field",
-        group: "Filters",
         optionId: optionIdFor("filter", "network"),
       },
       {
@@ -288,7 +286,6 @@ function buildSearchAutocomplete(
         prefix: "webhook:",
         label: "webhook:",
         hint: "Filter by webhook",
-        group: "Filters",
         optionId: optionIdFor("filter", "webhook"),
       },
       {
@@ -296,7 +293,6 @@ function buildSearchAutocomplete(
         prefix: "status:",
         label: "status:",
         hint: "unresolved · resolved · all",
-        group: "Filters",
         optionId: optionIdFor("filter", "status"),
       },
     ];
@@ -364,7 +360,6 @@ function buildSearchAutocomplete(
         value: String(entry.value),
         label: String(entry.value),
         hint: `${entry.count} ${entry.count === 1 ? "event" : "events"}`,
-        group: `Values for ${fieldKey}`,
         optionId: optionIdFor("network-value", `${fieldKey}-${entry.value}`),
       }));
       return {
@@ -395,7 +390,6 @@ function buildSearchAutocomplete(
       key: field.name,
       label: `network:${field.name}`,
       hint: field.label,
-      group: "Network fields",
       optionId: optionIdFor("network", field.name),
     }));
     return {
@@ -419,7 +413,6 @@ function buildSearchAutocomplete(
     webhook: webhook.name,
     label: `webhook:${webhook.name}`,
     hint: webhookOptionHint(webhook, currentWebhook),
-    group: "Webhooks",
     optionId: optionIdFor("webhook", webhook.name),
   }));
   let emptyText = "";
