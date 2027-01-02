@@ -985,13 +985,23 @@ def list_groups(
         {where_sql}
         GROUP BY COALESCE(e.webhook_id, -1), e.summary
     """
+    global_latest_sql = """
+        SELECT COALESCE(webhook_id, -1) AS webhook_key,
+               summary AS summary,
+               MAX(id) AS latest_event_id
+        FROM events
+        GROUP BY COALESCE(webhook_id, -1), summary
+    """
     outer_from = f"""
         FROM ({group_sql}) g
         LEFT JOIN group_resolutions r
           ON r.webhook_key = g.webhook_key AND r.summary = g.summary
+        LEFT JOIN ({global_latest_sql}) gl
+          ON gl.webhook_key = g.webhook_key AND gl.summary = g.summary
     """
     resolved_expr = (
-        "(r.resolved_upto IS NOT NULL AND g.latest_event_id <= r.resolved_upto)"
+        "(r.resolved_upto IS NOT NULL "
+        "AND COALESCE(gl.latest_event_id, g.latest_event_id) <= r.resolved_upto)"
     )
     if status_value == "resolved":
         status_where = f"WHERE {resolved_expr}"

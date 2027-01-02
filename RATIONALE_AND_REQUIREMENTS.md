@@ -320,13 +320,13 @@ Event list rows shall classify groups by latest matching event in this priority:
 ### 6.1 Grouping
 
 - Events shall be grouped by the pair `(webhook_key, summary)` where `webhook_key` is the event's `webhook_id` or `-1` for legacy events with no webhook attribution. Deleted webhooks retain their id, so their groups, names, and history remain intact and distinct from other webhooks that share a name.
-- A group's displayed counts, first/last seen, and trend histogram shall be computed over the events matching the active query, filters, and time range.
+- A group's displayed counts, first/last seen, latest matching event, type classification, and trend histogram shall be computed over the events matching the active query, filters, and time range; resolution status shall always be evaluated against the group's unfiltered latest event id.
 - Groups shall be ordered by latest matching event time descending, then latest event id descending.
 - Each group shall include a 24-bucket histogram over the active time range (or from the earliest matching event, clamped to at least a one-hour window when range is All time).
 - Group status resolution:
   - Resolving an event's group shall store `resolved_upto` = highest event id in that group (unfiltered) and `resolved_at`.
-  - A group is resolved when `latest_event_id <= resolved_upto`.
-  - A newer event in the group (id above `resolved_upto`) reopens the group automatically.
+  - A group is resolved when the unfiltered latest event id of the group `(webhook_key, summary)` is `<= resolved_upto`, regardless of active search, network, webhook, or time-range filters; a matching filter shall never make a group with a newer occurrence appear resolved in status, status counts, or status filtering.
+  - A newer event in the group (id above `resolved_upto`) reopens the group automatically, even when that event does not match the active filters.
   - Unresolving deletes the resolution record.
   - Default status filter is `unresolved`; `resolved` shows only resolved groups; `all` shows both.
   - Responses include `status` and `status_counts: {unresolved, resolved}` over all groups matching non-status filters.
@@ -500,7 +500,7 @@ Tools:
 - Migrations shall never fabricate `body_original`, never overwrite non-null `body_original`, and remain idempotent across restarts.
 - Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server. Event deletion via retention cleanup or pruning shall remove orphaned group resolutions for groups with no remaining events while preserving unrelated resolutions.
 - Graceful shutdown shall stop all three HTTP servers and the retention worker on SIGTERM/SIGINT.
-- Group resolution is keyed by stable `(webhook_id or -1, summary)` and per group, not per event; new occurrences automatically reopen resolved groups.
+- Group resolution is keyed by stable `(webhook_id or -1, summary)` and per group, not per event; status is evaluated against the group's unfiltered latest event id so active filters cannot mask a newer occurrence, and new occurrences automatically reopen resolved groups.
 - Event group history aggregates shall be computed server-side with SQL aggregation over the group's events (unfiltered by search/status/time range); responses shall contain aggregates only, never event lists or payload bodies, and event detail loading shall not fetch unbounded sibling payload pages.
 
 ---

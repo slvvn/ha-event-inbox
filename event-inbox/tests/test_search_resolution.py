@@ -313,6 +313,87 @@ class SearchResolutionTest(unittest.TestCase):
         missing = self.client.post("/api/events/999999/resolve")
         self.assertEqual(missing.status_code, 404)
 
+    def test_resolution_uses_unfiltered_latest_event_under_filters(self) -> None:
+        older = self._insert(
+            {
+                "name": "FilteredGroup",
+                "network": {"action": "allowed", "source": "Old"},
+            }
+        )
+        resolved = self.client.post(f"/api/events/{older}/resolve")
+        self.assertEqual(resolved.status_code, 200)
+        self.assertEqual(resolved.json()["resolved_upto"], older)
+
+        before = self.client.get(
+            "/api/groups",
+            params={"q": "network:action=allowed", "status": "all"},
+        )
+        self.assertEqual(before.status_code, 200)
+        before_data = before.json()
+        self.assertEqual(len(before_data["items"]), 1)
+        self.assertTrue(before_data["items"][0]["is_resolved"])
+        self.assertEqual(
+            before_data["status_counts"], {"unresolved": 0, "resolved": 1}
+        )
+
+        newer = self._insert(
+            {
+                "name": "FilteredGroup",
+                "network": {"action": "blocked", "source": "New"},
+            }
+        )
+        self.assertGreater(newer, older)
+
+        filtered_all = self.client.get(
+            "/api/groups",
+            params={"q": "network:action=allowed", "status": "all"},
+        )
+        self.assertEqual(filtered_all.status_code, 200)
+        all_data = filtered_all.json()
+        self.assertEqual(len(all_data["items"]), 1)
+        item = all_data["items"][0]
+        self.assertEqual(item["summary"], "FilteredGroup")
+        self.assertEqual(item["event_count"], 1)
+        self.assertEqual(item["latest_event_id"], older)
+        self.assertFalse(item["is_resolved"])
+        self.assertIsNone(item["resolved_at"])
+        self.assertEqual(
+            all_data["status_counts"], {"unresolved": 1, "resolved": 0}
+        )
+
+        filtered_unresolved = self.client.get(
+            "/api/groups", params={"q": "network:action=allowed"}
+        )
+        self.assertEqual(filtered_unresolved.status_code, 200)
+        unresolved_data = filtered_unresolved.json()
+        self.assertEqual(unresolved_data["total"], 1)
+        self.assertEqual(
+            [entry["summary"] for entry in unresolved_data["items"]],
+            ["FilteredGroup"],
+        )
+        self.assertFalse(unresolved_data["items"][0]["is_resolved"])
+        self.assertEqual(
+            unresolved_data["status_counts"], {"unresolved": 1, "resolved": 0}
+        )
+
+        filtered_resolved = self.client.get(
+            "/api/groups",
+            params={"q": "network:action=allowed", "status": "resolved"},
+        )
+        self.assertEqual(filtered_resolved.status_code, 200)
+        self.assertEqual(filtered_resolved.json()["total"], 0)
+        self.assertEqual(
+            filtered_resolved.json()["status_counts"],
+            {"unresolved": 1, "resolved": 0},
+        )
+
+        unfiltered = self.client.get(
+            "/api/groups", params={"status": "all"}
+        ).json()
+        self.assertEqual(len(unfiltered["items"]), 1)
+        self.assertEqual(unfiltered["items"][0]["event_count"], 2)
+        self.assertFalse(unfiltered["items"][0]["is_resolved"])
+
     def test_time_ranges_and_legacy_hour_aliases(self) -> None:
         old = self._insert(
             {"name": "OldEvent"}, received_at=_iso_ago(days=10)
