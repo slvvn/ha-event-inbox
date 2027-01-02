@@ -483,19 +483,36 @@ def rotate_webhook_token(webhook_id: int) -> dict[str, Any] | None:
     return get_webhook(webhook_id)
 
 
-def delete_webhook(webhook_id: int) -> bool:
-    with _db() as conn:
+def delete_webhook(webhook_id: int) -> str:
+    """Atomically delete a webhook, keeping at least one webhook configured.
+
+    Returns "deleted", "not_found", or "last_webhook".
+    """
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
         exists = conn.execute(
             "SELECT 1 FROM webhooks WHERE id = ?", (webhook_id,)
         ).fetchone()
         if exists is None:
-            return False
+            conn.rollback()
+            return "not_found"
+        count = conn.execute("SELECT COUNT(*) AS c FROM webhooks").fetchone()["c"]
+        if int(count) <= 1:
+            conn.rollback()
+            return "last_webhook"
         conn.execute(
             "UPDATE events SET webhook_id = NULL WHERE webhook_id = ?",
             (webhook_id,),
         )
         conn.execute("DELETE FROM webhooks WHERE id = ?", (webhook_id,))
-    return True
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return "deleted"
 
 
 def count_webhooks() -> int:

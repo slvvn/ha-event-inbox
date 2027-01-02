@@ -102,13 +102,11 @@ async def rotate_webhook(webhook_id: int) -> dict[str, Any]:
 @mcp.tool()
 async def delete_webhook(webhook_id: int) -> dict[str, Any]:
     """Delete a webhook endpoint. Existing events are kept; at least one webhook must remain."""
-    if await asyncio.to_thread(db.get_webhook, int(webhook_id)) is None:
+    status = await asyncio.to_thread(db.delete_webhook, int(webhook_id))
+    if status == "not_found":
         raise ValueError(f"Webhook {webhook_id} not found")
-    if await asyncio.to_thread(db.count_webhooks) <= 1:
+    if status == "last_webhook":
         raise ValueError("Keep at least one webhook")
-    ok = await asyncio.to_thread(db.delete_webhook, int(webhook_id))
-    if not ok:
-        raise ValueError(f"Webhook {webhook_id} not found")
     return {"ok": True, "deleted_id": int(webhook_id)}
 
 

@@ -254,12 +254,11 @@ def api_rotate_webhook(webhook_id: int) -> dict[str, Any]:
 
 @ui_app.delete("/api/webhooks/{webhook_id}")
 def api_delete_webhook(webhook_id: int) -> dict[str, Any]:
-    if db.get_webhook(webhook_id) is None:
+    status = db.delete_webhook(webhook_id)
+    if status == "not_found":
         raise HTTPException(status_code=404, detail="Webhook not found")
-    if db.count_webhooks() <= 1:
+    if status == "last_webhook":
         raise HTTPException(status_code=400, detail="Keep at least one webhook")
-    if not db.delete_webhook(webhook_id):
-        raise HTTPException(status_code=404, detail="Webhook not found")
     return {"ok": True}
 
 
