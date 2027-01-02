@@ -245,16 +245,7 @@ function webhookOptionHint(webhook, currentWebhook) {
 }
 
 function webhookPickerItems(webhookNames, currentWebhook) {
-  const items = [
-    {
-      kind: "webhook",
-      webhook: "",
-      label: "All webhooks",
-      hint: currentWebhook ? "clear filter" : "✓ current",
-      group: "Filter by webhook",
-      optionId: optionIdFor("webhook", "all"),
-    },
-  ];
+  const items = [];
   for (const webhook of webhookNames || []) {
     items.push({
       kind: "webhook",
@@ -321,9 +312,7 @@ function buildSearchAutocomplete(
         optionId: optionIdFor("filter", "status"),
       },
     ];
-    if (webhookState === "ready") {
-      items.push(...webhookPickerItems(webhookNames, currentWebhook));
-    }
+
     for (const query of recentSearches || []) {
       items.push({
         kind: "recent",
@@ -334,13 +323,7 @@ function buildSearchAutocomplete(
         optionId: optionIdFor("recent", query),
       });
     }
-    let emptyText = "";
-    if (webhookState === "error") {
-      emptyText = "Couldn't load webhooks — type webhook:name and press Enter";
-    } else if (webhookState === "loading" && items.length === 0) {
-      emptyText = "Loading webhooks…";
-    }
-    return { open: true, items, emptyText };
+    return { open: true, items, emptyText: "" };
   }
   const match = value.match(/(?:^|\s)([^\s]*)$/);
   const fragment = match ? match[1] : "";
