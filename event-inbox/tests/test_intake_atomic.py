@@ -162,14 +162,17 @@ class IntakeAtomicTest(unittest.TestCase):
 
     def test_http_intake_stores_valid_event(self) -> None:
         client = TestClient(main.hook_app)
-        response = client.post(
-            f"/hook/{self.default['token']}",
-            content=self._body("valid-http"),
-            headers={
-                "content-type": "application/json",
-                "x-forwarded-for": "192.0.2.10, 10.0.0.1",
-            },
-        )
+        with mock.patch.dict(
+            os.environ, {"TRUST_FORWARDED_FOR": "1"}, clear=False
+        ):
+            response = client.post(
+                f"/hook/{self.default['token']}",
+                content=self._body("valid-http"),
+                headers={
+                    "content-type": "application/json",
+                    "x-forwarded-for": "192.0.2.10, 10.0.0.1",
+                },
+            )
         self.assertEqual(response.status_code, 202)
         payload = response.json()
         self.assertTrue(payload["ok"])

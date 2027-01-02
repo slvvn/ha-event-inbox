@@ -93,6 +93,7 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 | `DATA_DIR` | `/data` | Directory containing `events.db`, settings, and token files. |
 | `RETENTION_DAYS` | unset | Optional explicit environment override for initial retention, taking precedence over the app option and `90` when no DB setting is stored. |
 | `WEBHOOK_HOST` | app option / empty | Host/base URL override for displayed webhook and MCP URLs. |
+| `TRUST_FORWARDED_FOR` | unset (false) | When truthy (`1`, `true`, or `yes`, case-insensitive), record intake `source_ip` from the first `X-Forwarded-For` entry; otherwise ignore forwarded headers and use the socket peer IP. |
 | `UI_PORT` | `8098` | UI + API listener. |
 | `HOOK_PORT` | `8099` | Webhook intake listener. |
 | `MCP_PORT` | `8100` | MCP listener. |
@@ -170,7 +171,7 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
 2. Stream/read the body with a hard limit of 65,536 bytes inclusive. Exceeding the limit returns HTTP `413` with `{"ok": false, "error": "payload too large (max 64 KB)"}`.
 3. Reject an empty body with HTTP `400` and `{"ok": false, "error": "empty body"}`.
 4. Record `content_type` from the request header, defaulting to `application/octet-stream`.
-5. Record `source_ip` from the first `X-Forwarded-For` entry when present, otherwise from the socket peer.
+5. Record `source_ip` from the first `X-Forwarded-For` entry only when `TRUST_FORWARDED_FOR` is truthy (`1`, `true`, or `yes`, case-insensitive); otherwise ignore forwarded headers and use the socket peer IP.
 6. Decode body bytes as UTF-8 with replacement, detect JSON via JSON parsing, derive summary/subtitle and any network fields, store the event attributed to the webhook, and return HTTP `202` with `{"ok": true, "event_id": <id>}`.
 7. Token validation and event insertion shall be atomic with respect to token rotation and webhook deletion: within a single SQLite write transaction (`BEGIN IMMEDIATE`), the request token shall be resolved to an active webhook and the event inserted with that webhook's `id` before commit. If the token is rotated or its webhook is deleted after the initial lookup (for example while the body is uploading), no event shall be stored and the request shall return HTTP `404` with `{"ok": false, "error": "not found"}`. No stored event shall reference a `webhook_id` that did not own an active token at insert commit time.
 8. On storage failure, log the error and return HTTP `500` with `{"ok": false, "error": "storage error"}`.
@@ -490,7 +491,7 @@ Tools:
 
 ## 10. Reliability, Security, and Data Integrity Invariants
 
-- Streaming intake shall enforce the 64 KiB limit before buffering beyond the limit; empty body and unknown token are rejected before insert. Intake token validation and event insertion shall be atomic (`BEGIN IMMEDIATE` on one connection, rollback when the token is no longer active), so token rotation or webhook deletion immediately applies and cannot leave orphan events with a stale or deleted `webhook_id`.
+- Streaming intake shall enforce the 64 KiB limit before buffering beyond the limit; empty body and unknown token are rejected before insert. Intake token validation and event insertion shall be atomic (`BEGIN IMMEDIATE` on one connection, rollback when the token is no longer active), so token rotation or webhook deletion immediately applies and cannot leave orphan events with a stale or deleted `webhook_id`. Intake shall trust `X-Forwarded-For` only when `TRUST_FORWARDED_FOR` is explicitly truthy; by default `source_ip` shall be the socket peer IP.
 - All SQL values shall be parameterized; dynamic network field names shall come only from the fixed allowlist; LIKE patterns escape `%`, `_`, and `\\`.
 - `network`/`petkit` JSON access shall guard invalid JSON before calling JSON functions.
 - Deleting a webhook and enforcing the last-active-webhook invariant shall be atomic (`BEGIN IMMEDIATE`), with rollback on error and connection closure in `finally`; deletion shall soft-delete via `deleted_at` and preserve event `webhook_id`/name attribution. Deleted webhook tokens shall be rejected by intake and token rotation, and deleted webhooks shall be excluded from active lists and counts.
@@ -509,7 +510,7 @@ Tools:
 The repository shall include a runnable stdlib test suite covering at minimum:
 
 - Fresh initialization creates storage and default webhook/MCP token.
-- Intake validation and defaults: unknown token returns `404`, empty body returns `400`, bodies over 65,536 bytes return `413` without storage, exactly 65,536 bytes are accepted with `202` and the `{"ok": true, "event_id": <id>}` response shape, content type defaults to `application/octet-stream`, and `source_ip` uses the first `X-Forwarded-For` entry or the socket peer. Also valid JSON/text event storage; atomic intake token validation/insertion covering valid attribution, stale tokens after rotation, soft-deleted webhook tokens, and tokens rotated or deleted between initial lookup and insert storing no event and no dangling `webhook_id`.
+- Intake validation and defaults: unknown token returns `404`, empty body returns `400`, bodies over 65,536 bytes return `413` without storage, exactly 65,536 bytes are accepted with `202` and the `{"ok": true, "event_id": <id>}` response shape, content type defaults to `application/octet-stream`, `source_ip` ignores `X-Forwarded-For` by default using the socket peer, and `source_ip` uses the first `X-Forwarded-For` entry when `TRUST_FORWARDED_FOR` is truthy. Also valid JSON/text event storage; atomic intake token validation/insertion covering valid attribution, stale tokens after rotation, soft-deleted webhook tokens, and tokens rotated or deleted between initial lookup and insert storing no event and no dangling `webhook_id`.
 - Network derivation at ingest, summary parity with backfilled rows, preservation of existing/non-dict network values, unrelated payloads not becoming network events, and network filtering/value listing.
 - Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases.
 - Schema cleanup migration: a legacy `events.group_key` column/index is removed on startup without altering stored event rows and remaining idempotent across restarts.

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -40,6 +41,8 @@ class IntakeLimitsTest(unittest.TestCase):
         db.LEGACY_TOKEN_PATH = os.path.join(self.tmp.name, "webhook_token")
         db.MCP_TOKEN_PATH = os.path.join(self.tmp.name, "mcp_token")
         db.OPTIONS_PATH = os.path.join(self.tmp.name, "options.json")
+        self._saved_trust_forwarded = os.environ.pop("TRUST_FORWARDED_FOR", None)
+        self.addCleanup(self._restore_trust_forwarded)
         db.init_db()
         self.default = db.list_webhooks()[0]
         self.client = TestClient(main.hook_app)
@@ -52,6 +55,12 @@ class IntakeLimitsTest(unittest.TestCase):
             db.MCP_TOKEN_PATH,
             db.OPTIONS_PATH,
         ) = self._saved_paths
+
+    def _restore_trust_forwarded(self) -> None:
+        if self._saved_trust_forwarded is None:
+            os.environ.pop("TRUST_FORWARDED_FOR", None)
+        else:
+            os.environ["TRUST_FORWARDED_FOR"] = self._saved_trust_forwarded
 
     def _event_count(self) -> int:
         return db.get_stats()["events"]
@@ -145,9 +154,61 @@ class IntakeLimitsTest(unittest.TestCase):
         self.assertEqual(
             event["content_type"], "application/json; charset=utf-8"
         )
-        self.assertEqual(event["source_ip"], "203.0.113.7")
+        self.assertEqual(event["source_ip"], "testclient")
         self.assertEqual(event["webhook_id"], self.default["id"])
         self.assertEqual(event["webhook_name"], self.default["name"])
+
+    def test_default_ignores_spoofed_forwarded_for(self) -> None:
+        response = self.client.post(
+            f"/hook/{self.default['token']}",
+            content=b'{"name":"Spoofed"}',
+            headers={
+                "content-type": "application/json",
+                "x-forwarded-for": "203.0.113.7, 10.0.0.1",
+            },
+        )
+        self.assertEqual(response.status_code, 202)
+        event = db.get_event(int(response.json()["event_id"]))
+        self.assertIsNotNone(event)
+        self.assertEqual(event["source_ip"], "testclient")
+
+    def test_trust_forwarded_for_uses_first_entry_when_enabled(self) -> None:
+        for value in ("1", "true", "TRUE", "yes", "Yes"):
+            with self.subTest(value=value):
+                with mock.patch.dict(
+                    os.environ, {"TRUST_FORWARDED_FOR": value}, clear=False
+                ):
+                    response = self.client.post(
+                        f"/hook/{self.default['token']}",
+                        content=b'{"name":"Forwarded"}',
+                        headers={
+                            "content-type": "application/json",
+                            "x-forwarded-for": "203.0.113.7, 10.0.0.1",
+                        },
+                    )
+                self.assertEqual(response.status_code, 202)
+                event = db.get_event(int(response.json()["event_id"]))
+                self.assertIsNotNone(event)
+                self.assertEqual(event["source_ip"], "203.0.113.7")
+
+    def test_falsey_trust_forwarded_for_ignores_header(self) -> None:
+        for value in ("", "0", "false", "no"):
+            with self.subTest(value=value):
+                with mock.patch.dict(
+                    os.environ, {"TRUST_FORWARDED_FOR": value}, clear=False
+                ):
+                    response = self.client.post(
+                        f"/hook/{self.default['token']}",
+                        content=b'{"name":"NotForwarded"}',
+                        headers={
+                            "content-type": "application/json",
+                            "x-forwarded-for": "203.0.113.7, 10.0.0.1",
+                        },
+                    )
+                self.assertEqual(response.status_code, 202)
+                event = db.get_event(int(response.json()["event_id"]))
+                self.assertIsNotNone(event)
+                self.assertEqual(event["source_ip"], "testclient")
 
 
 if __name__ == "__main__":

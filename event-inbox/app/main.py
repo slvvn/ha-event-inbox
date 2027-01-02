@@ -299,6 +299,24 @@ async def _read_limited(request: Request, limit: int) -> bytes | None:
     return b"".join(chunks)
 
 
+def _trust_forwarded_for() -> bool:
+    return os.environ.get("TRUST_FORWARDED_FOR", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def _source_ip(request: Request) -> str:
+    if _trust_forwarded_for():
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            first = forwarded.split(",", 1)[0].strip()
+            if first:
+                return first
+    return request.client.host if request.client else ""
+
+
 @hook_app.get("/healthz")
 def hook_healthz() -> dict[str, Any]:
     return {"ok": True}
@@ -320,11 +338,7 @@ async def hook_intake(token: str, request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "error": "empty body"}, status_code=400)
 
     content_type = request.headers.get("content-type") or "application/octet-stream"
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        source_ip = forwarded.split(",", 1)[0].strip()
-    else:
-        source_ip = request.client.host if request.client else ""
+    source_ip = _source_ip(request)
 
     try:
         event_id = await asyncio.to_thread(
