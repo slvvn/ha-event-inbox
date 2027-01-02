@@ -7,7 +7,7 @@ export PYTHONUNBUFFERED=1
 
 if [ -f /data/options.json ]; then
   eval "$(python3 - <<'PY'
-import json, shlex
+import json, os, shlex
 
 try:
     with open("/data/options.json", encoding="utf-8") as fh:
@@ -15,13 +15,13 @@ try:
 except Exception:
     opts = {}
 
-print("export RETENTION_DAYS=" + shlex.quote(str(opts.get("retention_days", 90))))
+if "retention_days" in opts and not os.environ.get("RETENTION_DAYS"):
+    print("export RETENTION_DAYS=" + shlex.quote(str(opts["retention_days"])))
 print("export WEBHOOK_HOST=" + shlex.quote(str(opts.get("webhook_host") or "")))
 PY
 )"
 fi
 
-export RETENTION_DAYS="${RETENTION_DAYS:-90}"
 export WEBHOOK_HOST="${WEBHOOK_HOST:-}"
 export UI_PORT="${UI_PORT:-8098}"
 export HOOK_PORT="${HOOK_PORT:-8099}"

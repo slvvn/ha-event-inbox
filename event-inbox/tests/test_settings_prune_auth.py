@@ -138,6 +138,31 @@ class SettingsPruneAuthTest(unittest.TestCase):
             self.assertEqual(db.get_retention_days(), 7)
         self.assertEqual(db.get_retention_days(), 3650)
 
+    def test_retention_default_precedence_and_options_fallback(self) -> None:
+        self.assertEqual(db.get_retention_days(), 90)
+
+        with open(db.OPTIONS_PATH, "w", encoding="utf-8") as fh:
+            json.dump({"retention_days": 45}, fh)
+        self.assertEqual(db.get_retention_days(), 45)
+
+        with mock.patch.dict(os.environ, {"RETENTION_DAYS": "20"}, clear=False):
+            self.assertEqual(db.get_retention_days(), 20)
+            self.assertEqual(db.set_retention_days(30), 30)
+            self.assertEqual(db.get_retention_days(), 30)
+            with db._db() as conn:
+                conn.execute(
+                    "DELETE FROM settings WHERE key = 'retention_days'"
+                )
+            self.assertEqual(db.get_retention_days(), 20)
+
+        # Missing option key and malformed options both fall back to 90.
+        with open(db.OPTIONS_PATH, "w", encoding="utf-8") as fh:
+            json.dump({"webhook_host": "http://example.invalid"}, fh)
+        self.assertEqual(db.get_retention_days(), 90)
+        with open(db.OPTIONS_PATH, "w", encoding="utf-8") as fh:
+            fh.write("not json")
+        self.assertEqual(db.get_retention_days(), 90)
+
     def test_settings_post_validates_saves_and_cleans_up(self) -> None:
         old = self._insert("OldEvent", received_at=_iso_ago(days=10))
         recent = self._insert("RecentEvent", received_at=_iso_ago(days=1))

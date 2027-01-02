@@ -91,7 +91,7 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATA_DIR` | `/data` | Directory containing `events.db`, settings, and token files. |
-| `RETENTION_DAYS` | from app options / `90` | Initial retention when no DB setting is stored. |
+| `RETENTION_DAYS` | unset | Optional explicit environment override for initial retention, taking precedence over the app option and `90` when no DB setting is stored. |
 | `WEBHOOK_HOST` | app option / empty | Host/base URL override for displayed webhook and MCP URLs. |
 | `UI_PORT` | `8098` | UI + API listener. |
 | `HOOK_PORT` | `8099` | Webhook intake listener. |
@@ -111,6 +111,8 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 
 ### 2.5 Retention lifecycle
 
+- Effective retention shall resolve in precedence order: saved DB setting, `RETENTION_DAYS` environment override, app option `retention_days` from `/data/options.json`, then `90`.
+- The startup script shall export `RETENTION_DAYS` from `/data/options.json` only when the `retention_days` key exists and no environment override is already set; the default of `90` shall be handled by the application.
 - Retention cleanup shall run at startup, hourly while running, and immediately after retention is saved.
 - Cleanup shall delete events older than the current retention cutoff.
 - `GET /api/settings` shall expose the active retention, stats, tokens, host/ports, and version; `POST /api/settings` shall clamp/save retention to 7–3650.
