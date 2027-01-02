@@ -306,6 +306,13 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS group_resolutions (
+                webhook_key INTEGER NOT NULL,
+                summary TEXT NOT NULL,
+                resolved_at TEXT NOT NULL,
+                resolved_upto INTEGER NOT NULL,
+                PRIMARY KEY (webhook_key, summary)
+            );
             CREATE INDEX IF NOT EXISTS idx_events_received_at
                 ON events(received_at DESC);
             CREATE INDEX IF NOT EXISTS idx_events_group_key
@@ -706,6 +713,52 @@ def list_events(
     }
 
 
+def set_group_resolved(event_id: int, resolved: bool = True) -> dict[str, Any] | None:
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT webhook_id, summary FROM events WHERE id = ?", (event_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        webhook_key = int(row["webhook_id"]) if row["webhook_id"] is not None else -1
+        summary = str(row["summary"])
+        resolved_upto = None
+        if resolved:
+            latest = conn.execute(
+                """
+                SELECT MAX(id) AS latest FROM events
+                WHERE COALESCE(webhook_id, -1) = ? AND summary = ?
+                """,
+                (webhook_key, summary),
+            ).fetchone()
+            resolved_upto = int(latest["latest"])
+            conn.execute(
+                """
+                INSERT INTO group_resolutions
+                    (webhook_key, summary, resolved_at, resolved_upto)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(webhook_key, summary) DO UPDATE SET
+                    resolved_at = excluded.resolved_at,
+                    resolved_upto = excluded.resolved_upto
+                """,
+                (webhook_key, summary, now_utc(), resolved_upto),
+            )
+        else:
+            conn.execute(
+                """
+                DELETE FROM group_resolutions
+                WHERE webhook_key = ? AND summary = ?
+                """,
+                (webhook_key, summary),
+            )
+    return {
+        "webhook_id": row["webhook_id"],
+        "summary": summary,
+        "is_resolved": bool(resolved),
+        "resolved_upto": resolved_upto,
+    }
+
+
 def list_groups(
     q: str = "",
     days: int | None = None,
@@ -713,6 +766,7 @@ def list_groups(
     page: int = 1,
     page_size: int = PAGE_SIZE,
     webhook: str | None = None,
+    status: str = "unresolved",
 ) -> dict[str, Any]:
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
@@ -720,16 +774,54 @@ def list_groups(
     from_sql = (
         "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
     )
+    status_value = (status or "unresolved").strip().lower()
+    group_sql = f"""
+        SELECT e.summary AS summary,
+               COALESCE(e.webhook_id, -1) AS webhook_key,
+               e.webhook_id AS webhook_id,
+               MAX(w.name) AS webhook_name,
+               COUNT(*) AS event_count,
+               MIN(e.received_at) AS first_seen,
+               MAX(e.received_at) AS last_seen,
+               MAX(e.id) AS latest_event_id
+        {from_sql}
+        {where_sql}
+        GROUP BY COALESCE(e.webhook_id, -1), e.summary
+    """
+    outer_from = f"""
+        FROM ({group_sql}) g
+        LEFT JOIN group_resolutions r
+          ON r.webhook_key = g.webhook_key AND r.summary = g.summary
+    """
+    resolved_expr = (
+        "(r.resolved_upto IS NOT NULL AND g.latest_event_id <= r.resolved_upto)"
+    )
+    if status_value == "resolved":
+        status_where = f"WHERE {resolved_expr}"
+    elif status_value == "unresolved":
+        status_where = f"WHERE NOT ({resolved_expr})"
+    else:
+        status_where = ""
 
     with _db() as conn:
+        counts_row = conn.execute(
+            f"""
+            SELECT
+                COALESCE(SUM(CASE WHEN {resolved_expr} THEN 1 ELSE 0 END), 0)
+                    AS resolved,
+                COALESCE(SUM(CASE WHEN NOT ({resolved_expr}) THEN 1 ELSE 0 END), 0)
+                    AS unresolved
+            {outer_from}
+            """,
+            params,
+        ).fetchone()
+        status_counts = {
+            "unresolved": int(counts_row["unresolved"]),
+            "resolved": int(counts_row["resolved"]),
+        }
         total = int(
             conn.execute(
-                f"""
-                SELECT COUNT(*) AS c FROM (
-                    SELECT 1 {from_sql} {where_sql}
-                    GROUP BY COALESCE(e.webhook_id, -1), e.summary
-                )
-                """,
+                f"SELECT COUNT(*) AS c {outer_from} {status_where}",
                 params,
             ).fetchone()["c"]
         )
@@ -743,23 +835,14 @@ def list_groups(
                    CASE WHEN json_valid(e.body_json) THEN
                         CASE WHEN json_type(e.body_json, '$.network') = 'object'
                              THEN 1 ELSE 0 END
-                        ELSE 0 END AS is_network
-            FROM (
-                SELECT e.summary AS summary,
-                       e.webhook_id AS webhook_id,
-                       MAX(w.name) AS webhook_name,
-                       COUNT(*) AS event_count,
-                       MIN(e.received_at) AS first_seen,
-                       MAX(e.received_at) AS last_seen,
-                       MAX(e.id) AS latest_event_id
-                {from_sql}
-                {where_sql}
-                GROUP BY COALESCE(e.webhook_id, -1), e.summary
-                ORDER BY last_seen DESC, latest_event_id DESC
-                LIMIT ? OFFSET ?
-            ) g
+                        ELSE 0 END AS is_network,
+                   CASE WHEN {resolved_expr} THEN 1 ELSE 0 END AS is_resolved,
+                   CASE WHEN {resolved_expr} THEN r.resolved_at END AS resolved_at
+            {outer_from}
             JOIN events e ON e.id = g.latest_event_id
+            {status_where}
             ORDER BY g.last_seen DESC, g.latest_event_id DESC
+            LIMIT ? OFFSET ?
             """,
             params + [page_size, (page - 1) * page_size],
         ).fetchall()
@@ -833,6 +916,7 @@ def list_groups(
         "total_pages": total_pages,
         "histogram_start": _epoch_to_iso(start_epoch),
         "histogram_end": _epoch_to_iso(end_epoch),
+        "status_counts": status_counts,
     }
 
 

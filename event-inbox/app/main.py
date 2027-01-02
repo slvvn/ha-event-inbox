@@ -114,18 +114,41 @@ def api_groups(
     q: str = "",
     range: str | None = None,
     webhook: str | None = None,
+    status: str = "unresolved",
     page: int = 1,
     page_size: int = 50,
 ) -> dict[str, Any]:
+    status_value = (status or "unresolved").strip().lower()
+    if status_value not in ("unresolved", "resolved", "all"):
+        raise HTTPException(
+            status_code=400, detail="status must be unresolved, resolved or all"
+        )
     days, hours = _parse_range(range)
     return db.list_groups(
         q=q,
         days=days,
         hours=hours,
         webhook=webhook,
+        status=status_value,
         page=max(1, page),
         page_size=max(1, min(100, page_size)),
     )
+
+
+@ui_app.post("/api/events/{event_id}/resolve")
+def api_resolve_event_group(event_id: int) -> dict[str, Any]:
+    result = db.set_group_resolved(event_id, True)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return {"ok": True, **result}
+
+
+@ui_app.delete("/api/events/{event_id}/resolve")
+def api_unresolve_event_group(event_id: int) -> dict[str, Any]:
+    result = db.set_group_resolved(event_id, False)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return {"ok": True, **result}
 
 
 @ui_app.post("/api/events/prune/{older_than_days}")

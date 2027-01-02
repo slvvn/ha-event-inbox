@@ -273,7 +273,8 @@ a:hover {
 .toolbar .btn {
   height: 42px;
 }
-.toolbar select.toolbar-range {
+.toolbar select.toolbar-range,
+.toolbar select.toolbar-status {
   border-radius: 9px;
   padding: 0 10px;
 }
@@ -739,7 +740,60 @@ input.control:focus {
 .group-row {
   /* Cap the event track so metrics stay within comfortable scanning distance on
      1400px screens; the trailing 1fr absorbs leftover width. */
-  grid-template-columns: minmax(0, 780px) 132px 72px 96px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 780px) 132px 72px 96px 104px minmax(0, 1fr);
+}
+.group-resolve-cell {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+}
+.resolve-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.resolve-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.resolve-btn.resolved {
+  color: var(--ok-ink);
+}
+.resolve-btn:disabled {
+  opacity: 0.5;
+}
+.resolve-btn:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 1px;
+}
+.resolve-btn svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.resolved-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  color: var(--ok-ink);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.group-row.resolved .row-summary {
+  color: var(--muted);
 }
 .group-chart-cell {
   position: relative;
@@ -1851,6 +1905,11 @@ pre.code {
     grid-column: 3;
     grid-row: 1;
   }
+  .group-resolve-cell {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-content: flex-start;
+  }
   .group-event {
     grid-template-columns: minmax(0, 1fr) auto;
     padding-left: 16px;
@@ -1915,6 +1974,10 @@ pre.code {
   .webhook-tag {
     min-height: 36px;
     padding: 6px 9px;
+  }
+  .resolve-btn {
+    min-height: 44px;
+    padding: 0 12px;
   }
   .trend-summary {
     min-height: 32px;

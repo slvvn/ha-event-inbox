@@ -30,6 +30,8 @@ import {
 
 const RANGES = ["all", "1h", "1", "7", "30"];
 const DEFAULT_RANGE = "7";
+const STATUSES = ["unresolved", "resolved", "all"];
+const DEFAULT_STATUS = "unresolved";
 const RANGE_LABELS = {
   all: "All time",
   "1h": "Last hour",
@@ -109,11 +111,13 @@ function parseRoute() {
   if (/^\/settings\/?$/.test(path)) return { name: "settings" };
 
   const rangeParam = params.get("range") || DEFAULT_RANGE;
+  const statusParam = params.get("status") || DEFAULT_STATUS;
   const pageParam = Number.parseInt(params.get("page") || "1", 10);
   return {
     name: "events",
     query: params.get("q") || "",
     range: RANGES.includes(rangeParam) ? rangeParam : DEFAULT_RANGE,
+    status: STATUSES.includes(statusParam) ? statusParam : DEFAULT_STATUS,
     webhook: params.get("webhook") || "",
     page: Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1,
   };
@@ -302,6 +306,7 @@ function App() {
 
   const [query, setQuery] = createSignal("");
   const [range, setRange] = createSignal(DEFAULT_RANGE);
+  const [status, setStatus] = createSignal(DEFAULT_STATUS);
   const [webhook, setWebhook] = createSignal("");
   const [page, setPage] = createSignal(1);
 
@@ -347,6 +352,7 @@ function App() {
     const q = query().trim();
     if (q) params.set("q", q);
     if (range() !== DEFAULT_RANGE) params.set("range", range());
+    if (status() !== DEFAULT_STATUS) params.set("status", status());
     if (webhook()) params.set("webhook", webhook());
     if (page() > 1) params.set("page", String(page()));
     const qs = params.toString();
@@ -363,6 +369,7 @@ function App() {
     } else {
       setQuery(route.query);
       setRange(route.range);
+      setStatus(route.status);
       setWebhook(route.webhook);
       setPage(route.page);
       setSelectedId(null);
@@ -415,6 +422,7 @@ function App() {
     const currentView = view();
     const currentQuery = query();
     const currentRange = range();
+    const currentStatus = status();
     const currentPage = page();
     if (currentView !== "events") return;
     const target = resolveUrl(listPath());
@@ -481,6 +489,8 @@ function App() {
             setQuery={setQuery}
             range={range}
             setRange={setRange}
+            status={status}
+            setStatus={setStatus}
             webhook={webhook}
             setWebhook={setWebhook}
             page={page}
@@ -551,6 +561,15 @@ function CheckIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+function UndoIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10a6 6 0 0 1 0 12h-3" />
     </svg>
   );
 }
@@ -812,9 +831,12 @@ function EventsView(props) {
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [tokenError, setTokenError] = createSignal("");
   const [announcement, setAnnouncement] = createSignal("");
+  const [resolving, setResolving] = createSignal(new Set());
+  const queryClient = useQueryClient();
   const [debounced, setDebounced] = createSignal({
     q: props.query().trim(),
     range: props.range(),
+    status: props.status(),
     webhook: props.webhook(),
     page: props.page(),
   });
@@ -897,6 +919,7 @@ function EventsView(props) {
     const next = {
       q: props.query().trim(),
       range: props.range(),
+      status: props.status(),
       webhook: props.webhook(),
       page: props.page(),
     };
@@ -917,6 +940,7 @@ function EventsView(props) {
         "groups",
         params.q,
         params.range,
+        params.status,
         params.webhook,
         params.page,
       ],
@@ -924,6 +948,7 @@ function EventsView(props) {
         api.groups({
           q: params.q,
           range: params.range,
+          status: params.status,
           webhook: params.webhook,
           page: params.page,
         }),
@@ -972,6 +997,8 @@ function EventsView(props) {
     const parts = [];
     if (query.q) parts.push(`"${query.q}"`);
     if (query.webhook) parts.push(`webhook ${query.webhook}`);
+    if (query.status === "resolved") parts.push("resolved");
+    else if (query.status === "all") parts.push("all statuses");
     parts.push(rangeLabel(query.range));
     const context = parts.join(" · ");
     setAnnouncement(
@@ -1072,6 +1099,16 @@ function EventsView(props) {
 
   const hasTextOrWebhook = () =>
     !!(props.query().trim() || props.webhook());
+  const statusCounts = () =>
+    data()?.status_counts || { unresolved: 0, resolved: 0 };
+  const noUnresolvedMatches = () =>
+    props.status() === "unresolved" &&
+    !hasTextOrWebhook() &&
+    statusCounts().resolved > 0;
+  const noResolvedMatches = () =>
+    props.status() === "resolved" &&
+    !hasTextOrWebhook() &&
+    statusCounts().unresolved > 0;
 
   const emptyDescription = () => {
     const parts = [];
@@ -1136,6 +1173,7 @@ function EventsView(props) {
     setCommittedQuery("");
     props.setWebhook("");
     props.setRange(DEFAULT_RANGE);
+    props.setStatus(DEFAULT_STATUS);
     props.setPage(1);
     setTokenError("");
     closeMenus();
@@ -1146,6 +1184,31 @@ function EventsView(props) {
     flushNext = true;
     props.setRange("all");
     props.setPage(1);
+  }
+
+  function showStatus(value) {
+    flushNext = true;
+    props.setStatus(value);
+    props.setPage(1);
+  }
+
+  async function toggleResolved(group) {
+    const key = `${group.webhook_id ?? -1}:${group.summary}`;
+    if (resolving().has(key)) return;
+    setResolving((prev) => new Set(prev).add(key));
+    try {
+      await api.resolveEvent(group.latest_event_id, !group.is_resolved);
+      props.toast(group.is_resolved ? "Reopened" : "Resolved");
+      await queryClient.invalidateQueries({ queryKey: ["groups"] });
+    } catch (err) {
+      props.toast(err?.message || "Couldn't update status", "error");
+    } finally {
+      setResolving((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
   }
 
   function resolveWebhookName(raw) {
@@ -1565,13 +1628,14 @@ function EventsView(props) {
             when={
               props.webhook() ||
               props.range() !== DEFAULT_RANGE ||
+              props.status() !== DEFAULT_STATUS ||
               !!inputValue().trim()
             }
           >
             <button
               type="button"
               class="search-reset"
-              title="Reset search, webhook and time range"
+              title="Reset search, webhook, status and time range"
               onClick={clearFilters}
             >
               Reset
@@ -1652,6 +1716,19 @@ function EventsView(props) {
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
         </select>
+        <select
+          class="control toolbar-status"
+          aria-label="Event status"
+          value={props.status()}
+          onChange={(event) => {
+            props.setStatus(event.currentTarget.value);
+            props.setPage(1);
+          }}
+        >
+          <option value="unresolved">Unresolved</option>
+          <option value="resolved">Resolved</option>
+          <option value="all">All statuses</option>
+        </select>
       </div>
 
       <div
@@ -1689,13 +1766,54 @@ function EventsView(props) {
             <Show
               when={items().length > 0}
               fallback={
-                hasTextOrWebhook() ? (
+                noUnresolvedMatches() ? (
+                  <div class="empty">
+                    <strong>No unresolved events</strong>
+                    All {statusCounts().resolved} matching{" "}
+                    {statusCounts().resolved === 1 ? "group is" : "groups are"}{" "}
+                    resolved.
+                    <div class="empty-actions">
+                      <button
+                        class="btn sm primary"
+                        type="button"
+                        onClick={() => showStatus("resolved")}
+                      >
+                        Show resolved
+                      </button>
+                    </div>
+                  </div>
+                ) : noResolvedMatches() ? (
+                  <div class="empty">
+                    <strong>No resolved events</strong>
+                    {statusCounts().unresolved} unresolved{" "}
+                    {statusCounts().unresolved === 1 ? "group" : "groups"}{" "}
+                    still open.
+                    <div class="empty-actions">
+                      <button
+                        class="btn sm primary"
+                        type="button"
+                        onClick={() => showStatus("unresolved")}
+                      >
+                        Show unresolved
+                      </button>
+                    </div>
+                  </div>
+                ) : hasTextOrWebhook() ? (
                   <div class="empty">
                     <strong>No matching events</strong>
                     <Show when={emptyDescription()}>
                       <span>No results for {emptyDescription()}</span>
                     </Show>
                     <div class="empty-actions">
+                      <Show when={props.status() === "unresolved" && statusCounts().resolved > 0}>
+                        <button
+                          class="btn sm"
+                          type="button"
+                          onClick={() => showStatus("resolved")}
+                        >
+                          Show resolved
+                        </button>
+                      </Show>
                       <Show when={props.range() !== "all"}>
                         <button
                           class="btn sm primary"
@@ -1766,8 +1884,12 @@ function EventsView(props) {
                   const nonZeroBuckets = histogram
                     .map((count, index) => ({ count, index }))
                     .filter((bucket) => bucket.count > 0);
+                  const rowKey = `${group.webhook_id ?? -1}:${group.summary}`;
                   return (
-                    <div class="row group-row">
+                    <div
+                      class="row group-row"
+                      classList={{ resolved: group.is_resolved }}
+                    >
                       <a
                         class="row-link"
                         href={href}
@@ -1806,6 +1928,18 @@ function EventsView(props) {
                               >
                                 {group.webhook_name}
                               </button>
+                            </Show>
+                            <Show when={group.is_resolved}>
+                              <span
+                                class="resolved-tag"
+                                title={
+                                  group.resolved_at
+                                    ? `Resolved ${fmtDate(group.resolved_at)}`
+                                    : "Resolved"
+                                }
+                              >
+                                Resolved
+                              </span>
                             </Show>
                           </div>
                           <div class="row-sub">{group.subtitle || ""}</div>
@@ -1887,6 +2021,40 @@ function EventsView(props) {
                       </div>
                       <div class="row-time" title={fmtDate(group.last_seen)}>
                         {relTime(group.last_seen)}
+                      </div>
+                      <div class="group-resolve-cell">
+                        <button
+                          type="button"
+                          class="resolve-btn"
+                          classList={{ resolved: group.is_resolved }}
+                          disabled={resolving().has(rowKey)}
+                          title={
+                            group.is_resolved
+                              ? "Move back to unresolved"
+                              : "Mark this group as resolved"
+                          }
+                          aria-label={
+                            group.is_resolved
+                              ? `Unresolve ${group.summary}`
+                              : `Resolve ${group.summary}`
+                          }
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            toggleResolved(group);
+                          }}
+                        >
+                          <Show
+                            when={group.is_resolved}
+                            fallback={
+                              <>
+                                <CheckIcon /> Resolve
+                              </>
+                            }
+                          >
+                            <UndoIcon /> Unresolve
+                          </Show>
+                        </button>
                       </div>
                     </div>
                   );

@@ -26,12 +26,13 @@ async function request(path, options = {}) {
   return data;
 }
 
-function eventParams({ q = "", range = "", webhook = "", summary = "", page = 1, pageSize = 0, includeBody = false } = {}) {
+function eventParams({ q = "", range = "", webhook = "", summary = "", status = "", page = 1, pageSize = 0, includeBody = false } = {}) {
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   if (range && range !== "all") params.set("range", range);
   if (webhook) params.set("webhook", webhook);
   if (summary) params.set("summary", summary);
+  if (status && status !== "unresolved") params.set("status", status);
   if (page > 1) params.set("page", String(page));
   if (pageSize) params.set("page_size", String(pageSize));
   if (includeBody) params.set("include_body", "1");
@@ -49,6 +50,12 @@ export const api = {
   },
   event(id) {
     return request("api/events/" + encodeURIComponent(id));
+  },
+  resolveEvent(id, resolved = true) {
+    return request(
+      "api/events/" + encodeURIComponent(id) + "/resolve",
+      { method: resolved ? "POST" : "DELETE" }
+    );
   },
   settings() {
     return request("api/settings");
