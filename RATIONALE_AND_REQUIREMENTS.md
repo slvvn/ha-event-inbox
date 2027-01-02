@@ -353,12 +353,12 @@ Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates leg
 - Duplicate network keys replace the prior tag for that key.
 - Backspace on an empty input removes the rightmost filter: webhook tag, then last network tag, then status tag (which sets status to `all`). No individual × remove buttons on status/network tags.
 - Invalid/dangling tokens show inline errors and do not become literal searches; invalid drafts revert on blur/leave.
-- Empty-focus menu shall show available filter prefixes (`network:`, `webhook:`, `status:`) and recent searches (max 5, stored in `localStorage` under `event-monitor:recent-searches`). No webhook value list, no `All webhooks` pseudo-entry, and no group headings shall be shown there.
+- Empty-focus menu shall show only the available filter prefixes (`network:`, `webhook:`, `status:`). No recent searches, no webhook value list, no `All webhooks` pseudo-entry, and no group headings shall be shown there.
 - Typing `webhook:` autocompletes configured webhooks, ranked exact → prefix → substring then event count; only real webhooks are listed. Typing `network:` lists the 19 field keys (prefix/substring ranking), selecting a key inserts `network:<key>=`.
 - Typing `network:<key>=` fetches distinct values from `/api/network/values` for the active range/webhook, filtered by partial typed value (prefix prioritized then frequency), showing event counts and quoting values containing spaces on selection; selection adds the tag directly.
 - Keyboard: ArrowUp/Down moves active suggestion only on user action; Enter commits active option or free text; Tab accepts active option; Escape closes menus/clears text/removes webhook in order; search input is a combobox with listbox options, stable option IDs, `aria-controls` only when open, `aria-activedescendant` only when active.
 - Empty states shall distinguish: contextual “No matching events” with clear options; “No unresolved events”/“No resolved events” with switch button when only opposite status exists; “No events in <range>” with Search all time; “No events yet” only with All time and no filters.
-- Search state shall sync to the URL (`q`, `range`, `webhook`, `page`) using replaceState; Reset clears text, tags, status default, webhook, and range.
+- Search state shall sync to the URL (`q`, `range`, `webhook`, `page`) using replaceState. The search bar shall not include a Reset button; the inline clear-text control clears only the input text while retaining active filter tags. Empty states may offer Clear filters to restore defaults.
 
 ### 6.4 API list shapes
 

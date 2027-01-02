@@ -40,7 +40,6 @@ const RANGE_LABELS = {
   "7": "Last 7 days",
   "30": "Last 30 days",
 };
-const RECENT_SEARCH_KEY = "event-monitor:recent-searches";
 const NETWORK_KEYS = new Set(NETWORK_FIELD_DEFS.map(([key]) => key));
 
 function networkTokenKey(token) {
@@ -162,16 +161,6 @@ function rangeLabel(value) {
   return RANGE_LABELS[value] || value;
 }
 
-function loadRecentSearches() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(RECENT_SEARCH_KEY) || "[]");
-    return Array.isArray(parsed)
-      ? parsed.filter((item) => typeof item === "string").slice(0, 5)
-      : [];
-  } catch {
-    return [];
-  }
-}
 const BASE_PATH = (() => {
   try {
     const path = new URL(document.baseURI).pathname;
@@ -283,7 +272,6 @@ function buildSearchAutocomplete(
   webhookNames,
   webhookState,
   currentWebhook,
-  recentSearches,
   networkValueState
 ) {
   if (!value.trim()) {
@@ -313,17 +301,6 @@ function buildSearchAutocomplete(
         optionId: optionIdFor("filter", "status"),
       },
     ];
-
-    for (const query of recentSearches || []) {
-      items.push({
-        kind: "recent",
-        query,
-        label: query,
-        hint: "Recent",
-        group: "Recent searches",
-        optionId: optionIdFor("recent", query),
-      });
-    }
     return { open: true, items, emptyText: "" };
   }
   const match = value.match(/(?:^|\s)([^\s]*)$/);
@@ -990,7 +967,6 @@ function EventsView(props) {
   const [busy, setBusy] = createSignal(false);
   const [webhookNames, setWebhookNames] = createSignal(null);
   const [webhookState, setWebhookState] = createSignal("loading");
-  const [recentSearches, setRecentSearches] = createSignal(loadRecentSearches());
   const initialSearch = parseSearchState(props.query());
   const [inputValue, setInputValue] = createSignal(initialSearch.text);
   const [statusFilter, setStatusFilter] = createSignal(initialSearch.status);
@@ -1030,7 +1006,6 @@ function EventsView(props) {
       webhookNames(),
       webhookState(),
       props.webhook(),
-      recentSearches(),
       networkValues()
     )
   );
@@ -1367,20 +1342,6 @@ function EventsView(props) {
     suppressFocusMenu = false;
   }
 
-  function rememberSearch(text) {
-    const q = text.trim();
-    if (!q) return;
-    setRecentSearches((prev) => {
-      const next = [q, ...prev.filter((item) => item !== q)].slice(0, 5);
-      try {
-        localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));
-      } catch {
-        // Storage unavailable.
-      }
-      return next;
-    });
-  }
-
   function closeMenus() {
     setSuggestOpen(false);
     setPickerKind("");
@@ -1546,7 +1507,6 @@ function EventsView(props) {
     setNetworkTags(parsed.tags);
     commitState({ text: parsed.text, tags: parsed.tags, status: parsed.status });
     props.setPage(1);
-    if (text.trim()) rememberSearch(text.trim());
   }
 
   function commitValue(text) {
@@ -1580,8 +1540,6 @@ function EventsView(props) {
     setInputValue(next);
     commitState({ text: next, tags: absorbed.tags, status: absorbed.status });
     props.setPage(1);
-    const remembered = serializeSearchState(absorbed.status, absorbed.tags, next);
-    if (remembered) rememberSearch(remembered);
     return true;
   }
 
@@ -1638,7 +1596,6 @@ function EventsView(props) {
           status: absorbed.status,
         });
         if (web.changed) props.setPage(1);
-        if (nextQ) rememberSearch(nextQ);
       }
     }
     closeMenus();
@@ -1878,7 +1835,7 @@ function EventsView(props) {
   function focusSearch(event) {
     if (
       event.target.closest(
-        ".search-token, .search-suggest, .search-clear, .search-reset"
+        ".search-token, .search-suggest, .search-clear"
       )
     ) {
       return;
@@ -2030,24 +1987,6 @@ function EventsView(props) {
                 <path d="M18 6 6 18" />
                 <path d="m6 6 12 12" />
               </svg>
-            </button>
-          </Show>
-          <Show
-            when={
-              props.webhook() ||
-              props.range() !== DEFAULT_RANGE ||
-              statusFilter() !== DEFAULT_STATUS ||
-              networkTags().length > 0 ||
-              !!inputValue().trim()
-            }
-          >
-            <button
-              type="button"
-              class="search-reset"
-              title="Reset search, webhook and time range"
-              onClick={clearFilters}
-            >
-              Reset
             </button>
           </Show>
           <Show when={menuOpen()}>
