@@ -114,7 +114,7 @@ def api_groups(
     q: str = "",
     range: str | None = None,
     webhook: str | None = None,
-    status: str = "unresolved",
+    status: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> dict[str, Any]:

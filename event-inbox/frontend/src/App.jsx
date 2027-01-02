@@ -32,11 +32,6 @@ const RANGES = ["all", "1h", "1", "7", "30"];
 const DEFAULT_RANGE = "7";
 const STATUSES = ["unresolved", "resolved", "all"];
 const DEFAULT_STATUS = "unresolved";
-const STATUS_LABELS = {
-  unresolved: "Unresolved",
-  resolved: "Resolved",
-  all: "All statuses",
-};
 const RANGE_LABELS = {
   all: "All time",
   "1h": "Last hour",
@@ -46,6 +41,38 @@ const RANGE_LABELS = {
 };
 const RECENT_SEARCH_KEY = "event-monitor:recent-searches";
 const NETWORK_KEYS = new Set(NETWORK_FIELD_DEFS.map(([key]) => key));
+
+function statusFromQuery(value) {
+  let status = DEFAULT_STATUS;
+  const re = /(?:^|\s)status:([a-z]+)(?=\s|$)/gi;
+  let match;
+  while ((match = re.exec(value))) {
+    const next = match[1].toLowerCase();
+    if (STATUSES.includes(next)) status = next;
+  }
+  return status;
+}
+
+function stripStatusTokens(value) {
+  return String(value || "")
+    .replace(/(?:^|\s)status:[a-z]+(?=\s|$)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function validateStatusTokens(value) {
+  const re = /(?:^|\s)status:/gi;
+  let match;
+  while ((match = re.exec(value))) {
+    const rest = value.slice(match.index + match[0].length);
+    const token = (rest.match(/^[^\s]*/) || [""])[0];
+    if (!token) return "Choose a status after status: (unresolved, resolved or all)";
+    if (!STATUSES.includes(token.toLowerCase())) {
+      return `Unknown status "${token}". Use unresolved, resolved or all`;
+    }
+  }
+  return "";
+}
 
 function validateNetworkTokens(value) {
   const re = /(?:^|\s)network:/gi;
@@ -116,13 +143,11 @@ function parseRoute() {
   if (/^\/settings\/?$/.test(path)) return { name: "settings" };
 
   const rangeParam = params.get("range") || DEFAULT_RANGE;
-  const statusParam = params.get("status") || DEFAULT_STATUS;
   const pageParam = Number.parseInt(params.get("page") || "1", 10);
   return {
     name: "events",
     query: params.get("q") || "",
     range: RANGES.includes(rangeParam) ? rangeParam : DEFAULT_RANGE,
-    status: STATUSES.includes(statusParam) ? statusParam : DEFAULT_STATUS,
     webhook: params.get("webhook") || "",
     page: Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1,
   };
@@ -160,24 +185,6 @@ function webhookOptionHint(webhook, currentWebhook) {
     return `${webhook.count} ${webhook.count === 1 ? "event" : "events"}`;
   }
   return "Webhook";
-}
-
-function statusPickerItems(currentStatus) {
-  return STATUSES.map((value) => ({
-    kind: "status",
-    status: value,
-    label: STATUS_LABELS[value],
-    hint:
-      value === currentStatus
-        ? "✓ current"
-        : value === "all"
-          ? "remove filter"
-          : value === DEFAULT_STATUS
-            ? "default"
-            : "",
-    group: "Filter by status",
-    optionId: optionIdFor("status", value),
-  }));
 }
 
 function webhookPickerItems(webhookNames, currentWebhook) {
@@ -227,17 +234,10 @@ function buildSearchAutocomplete(
   webhookNames,
   webhookState,
   currentWebhook,
-  recentSearches,
-  currentStatus = DEFAULT_STATUS
+  recentSearches
 ) {
   if (!value.trim()) {
     const items = [];
-    if (currentStatus === "all") {
-      for (const status of statusPickerItems(currentStatus)) {
-        if (status.status === "all") continue;
-        items.push({ ...status, group: "Filter by status" });
-      }
-    }
     if (webhookState === "ready") {
       items.push(...webhookPickerItems(webhookNames, currentWebhook));
     }
@@ -336,7 +336,6 @@ function App() {
 
   const [query, setQuery] = createSignal("");
   const [range, setRange] = createSignal(DEFAULT_RANGE);
-  const [status, setStatus] = createSignal(DEFAULT_STATUS);
   const [webhook, setWebhook] = createSignal("");
   const [page, setPage] = createSignal(1);
 
@@ -382,7 +381,6 @@ function App() {
     const q = query().trim();
     if (q) params.set("q", q);
     if (range() !== DEFAULT_RANGE) params.set("range", range());
-    if (status() !== DEFAULT_STATUS) params.set("status", status());
     if (webhook()) params.set("webhook", webhook());
     if (page() > 1) params.set("page", String(page()));
     const qs = params.toString();
@@ -399,7 +397,6 @@ function App() {
     } else {
       setQuery(route.query);
       setRange(route.range);
-      setStatus(route.status);
       setWebhook(route.webhook);
       setPage(route.page);
       setSelectedId(null);
@@ -452,7 +449,6 @@ function App() {
     const currentView = view();
     const currentQuery = query();
     const currentRange = range();
-    const currentStatus = status();
     const currentPage = page();
     if (currentView !== "events") return;
     const target = resolveUrl(listPath());
@@ -519,8 +515,6 @@ function App() {
             setQuery={setQuery}
             range={range}
             setRange={setRange}
-            status={status}
-            setStatus={setStatus}
             webhook={webhook}
             setWebhook={setWebhook}
             page={page}
@@ -867,7 +861,6 @@ function EventsView(props) {
   const [debounced, setDebounced] = createSignal({
     q: props.query().trim(),
     range: props.range(),
-    status: props.status(),
     webhook: props.webhook(),
     page: props.page(),
   });
@@ -884,17 +877,10 @@ function EventsView(props) {
       webhookNames(),
       webhookState(),
       props.webhook(),
-      recentSearches(),
-      props.status()
+      recentSearches()
     )
   );
   const pickerAuto = createMemo(() => {
-    if (pickerKind() === "status") {
-      return {
-        items: statusPickerItems(props.status()),
-        emptyText: "",
-      };
-    }
     const state = webhookState();
     return {
       items:
@@ -957,7 +943,6 @@ function EventsView(props) {
     const next = {
       q: props.query().trim(),
       range: props.range(),
-      status: props.status(),
       webhook: props.webhook(),
       page: props.page(),
     };
@@ -978,7 +963,6 @@ function EventsView(props) {
         "groups",
         params.q,
         params.range,
-        params.status,
         params.webhook,
         params.page,
       ],
@@ -986,7 +970,6 @@ function EventsView(props) {
         api.groups({
           q: params.q,
           range: params.range,
-          status: params.status,
           webhook: params.webhook,
           page: params.page,
         }),
@@ -1033,10 +1016,11 @@ function EventsView(props) {
     const count = current.items?.length || 0;
     const total = current.total ?? count;
     const parts = [];
-    if (query.q) parts.push(`"${query.q}"`);
+    const searchText = stripStatusTokens(query.q);
+    if (searchText) parts.push(`"${searchText}"`);
     if (query.webhook) parts.push(`webhook ${query.webhook}`);
-    if (query.status === "resolved") parts.push("resolved");
-    else if (query.status === "all") parts.push("all statuses");
+    if (current.status === "resolved") parts.push("resolved");
+    else if (current.status === "all") parts.push("all statuses");
     parts.push(rangeLabel(query.range));
     const context = parts.join(" · ");
     setAnnouncement(
@@ -1136,21 +1120,23 @@ function EventsView(props) {
   }
 
   const hasTextOrWebhook = () =>
-    !!(props.query().trim() || props.webhook());
+    !!(stripStatusTokens(props.query()) || props.webhook());
+  const activeStatus = () => data()?.status || DEFAULT_STATUS;
   const statusCounts = () =>
     data()?.status_counts || { unresolved: 0, resolved: 0 };
   const noUnresolvedMatches = () =>
-    props.status() === "unresolved" &&
+    activeStatus() === "unresolved" &&
     !hasTextOrWebhook() &&
     statusCounts().resolved > 0;
   const noResolvedMatches = () =>
-    props.status() === "resolved" &&
+    activeStatus() === "resolved" &&
     !hasTextOrWebhook() &&
     statusCounts().unresolved > 0;
 
   const emptyDescription = () => {
     const parts = [];
-    if (props.query().trim()) parts.push(`"${props.query().trim()}"`);
+    const text = stripStatusTokens(props.query());
+    if (text) parts.push(`"${text}"`);
     if (props.webhook()) parts.push(`in ${props.webhook()}`);
     return parts.join(" ");
   };
@@ -1195,15 +1181,6 @@ function EventsView(props) {
     focusInput();
   }
 
-  function removeStatusFilter() {
-    flushNext = true;
-    props.setStatus("all");
-    props.setPage(1);
-    setTokenError("");
-    closeMenus();
-    focusInput();
-  }
-
   function clearSearch() {
     flushNext = true;
     setInputValue("");
@@ -1220,7 +1197,6 @@ function EventsView(props) {
     setCommittedQuery("");
     props.setWebhook("");
     props.setRange(DEFAULT_RANGE);
-    props.setStatus(DEFAULT_STATUS);
     props.setPage(1);
     setTokenError("");
     closeMenus();
@@ -1233,10 +1209,18 @@ function EventsView(props) {
     props.setPage(1);
   }
 
-  function showStatus(value) {
+  function setStatusQuery(value) {
     flushNext = true;
-    props.setStatus(value);
+    let next = stripStatusTokens(inputValue());
+    if (value === "resolved" || value === "all") {
+      next = `${next} status:${value}`.trim();
+    }
+    setInputValue(next);
+    setCommittedQuery(next);
     props.setPage(1);
+    setTokenError("");
+    closeMenus();
+    focusInput();
   }
 
   async function toggleResolved(group) {
@@ -1328,6 +1312,11 @@ function EventsView(props) {
   }
 
   function commitValue(text) {
+    const statusError = validateStatusTokens(text);
+    if (statusError) {
+      setTokenError(statusError);
+      return false;
+    }
     const networkError = validateNetworkTokens(text);
     if (networkError) {
       setTokenError(networkError);
@@ -1351,8 +1340,9 @@ function EventsView(props) {
     }
     const value = inputValue();
     if (value !== props.query()) {
-      const networkError = validateNetworkTokens(value);
-      const parsed = networkError
+      const validationError =
+        validateStatusTokens(value) || validateNetworkTokens(value);
+      const parsed = validationError
         ? { ok: false, changed: false }
         : applyFilterTokens(value, true);
       if (parsed.ok && parsed.changed) {
@@ -1400,28 +1390,10 @@ function EventsView(props) {
     focusInput();
   }
 
-  function openStatusPicker() {
-    setPickerKind("status");
-    setSuggestOpen(true);
-    setSuggestIndex(-1);
-    setTokenError("");
-    focusInput();
-  }
-
   function chooseSuggestion(item) {
     if (item.kind === "recent") {
       commitFreeText(item.query);
       closeMenus();
-      focusInput();
-      return;
-    }
-    if (item.kind === "status") {
-      setTokenError("");
-      flushNext = true;
-      props.setStatus(item.status);
-      props.setPage(1);
-      closeMenus();
-      setSuggestIndex(-1);
       focusInput();
       return;
     }
@@ -1479,7 +1451,7 @@ function EventsView(props) {
       props.setPage(1);
       return;
     }
-    if (validateNetworkTokens(value)) return;
+    if (validateStatusTokens(value) || validateNetworkTokens(value)) return;
     setCommittedQuery(value);
     props.setPage(1);
   }
@@ -1543,14 +1515,9 @@ function EventsView(props) {
       }
       return;
     }
-    if (event.key === "Backspace" && !event.currentTarget.value) {
-      if (props.webhook()) {
-        event.preventDefault();
-        removeWebhook();
-      } else if (props.status() !== "all") {
-        event.preventDefault();
-        removeStatusFilter();
-      }
+    if (event.key === "Backspace" && !event.currentTarget.value && props.webhook()) {
+      event.preventDefault();
+      removeWebhook();
     }
   }
 
@@ -1609,7 +1576,11 @@ function EventsView(props) {
             placeholder={
               props.webhook()
                 ? `Search in ${props.webhook()}…`
-                : "Search events…"
+                : statusFromQuery(inputValue()) === "resolved"
+                  ? "Search resolved events…"
+                  : statusFromQuery(inputValue()) === "all"
+                    ? "Search all events…"
+                    : "Search unresolved events…"
             }
             autocomplete="off"
             autocapitalize="off"
@@ -1622,40 +1593,6 @@ function EventsView(props) {
             onFocus={onSearchFocus}
             onFocusOut={onSearchFocusOut}
           />
-          <Show when={props.status() !== "all"}>
-            <span
-              class="search-token status-pill"
-              classList={{ resolved: props.status() === "resolved" }}
-              title={`Status: ${STATUS_LABELS[props.status()]}`}
-            >
-              <button
-                type="button"
-                class="search-pill-btn"
-                aria-haspopup="listbox"
-                aria-expanded={pickerKind() === "status"}
-                aria-label={`Change status filter, currently ${STATUS_LABELS[props.status()]}`}
-                onClick={openStatusPicker}
-              >
-                <span class="search-pill-dot" aria-hidden="true" />
-                <span class="search-token-value">
-                  {STATUS_LABELS[props.status()]}
-                </span>
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.4"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </button>
-            </span>
-          </Show>
           <Show when={props.webhook()}>
             <span
               class="search-token webhook-pill"
@@ -1738,14 +1675,13 @@ function EventsView(props) {
             when={
               props.webhook() ||
               props.range() !== DEFAULT_RANGE ||
-              props.status() !== DEFAULT_STATUS ||
               !!inputValue().trim()
             }
           >
             <button
               type="button"
               class="search-reset"
-              title="Reset search, webhook, status and time range"
+              title="Reset search, webhook and time range"
               onClick={clearFilters}
             >
               Reset
@@ -1873,7 +1809,7 @@ function EventsView(props) {
                       <button
                         class="btn sm primary"
                         type="button"
-                        onClick={() => showStatus("resolved")}
+                        onClick={() => setStatusQuery("resolved")}
                       >
                         Show resolved
                       </button>
@@ -1889,7 +1825,7 @@ function EventsView(props) {
                       <button
                         class="btn sm primary"
                         type="button"
-                        onClick={() => showStatus("unresolved")}
+                        onClick={() => setStatusQuery("unresolved")}
                       >
                         Show unresolved
                       </button>
@@ -1902,11 +1838,11 @@ function EventsView(props) {
                       <span>No results for {emptyDescription()}</span>
                     </Show>
                     <div class="empty-actions">
-                      <Show when={props.status() === "unresolved" && statusCounts().resolved > 0}>
+                      <Show when={activeStatus() === "unresolved" && statusCounts().resolved > 0}>
                         <button
                           class="btn sm"
                           type="button"
-                          onClick={() => showStatus("resolved")}
+                          onClick={() => setStatusQuery("resolved")}
                         >
                           Show resolved
                         </button>

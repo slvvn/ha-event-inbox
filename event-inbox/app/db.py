@@ -759,6 +759,34 @@ def set_group_resolved(event_id: int, resolved: bool = True) -> dict[str, Any] |
     }
 
 
+_STATUS_TOKEN_RE = re.compile(r"(?<!\S)status:([a-z]+)(?=\s|$)", re.IGNORECASE)
+_STATUS_VALUES = {"unresolved", "resolved", "all"}
+
+
+def _extract_status_filter(
+    q: str, fallback: str | None = None
+) -> tuple[str, str]:
+    text = q or ""
+    status_value = (fallback or "unresolved").strip().lower()
+    if status_value not in _STATUS_VALUES:
+        status_value = "unresolved"
+    matched = False
+    kept: list[str] = []
+    last = 0
+    for match in _STATUS_TOKEN_RE.finditer(text):
+        value = match.group(1).lower()
+        if value not in _STATUS_VALUES:
+            continue
+        matched = True
+        status_value = value
+        kept.append(text[last : match.start()])
+        last = match.end()
+    if not matched:
+        return status_value, text.strip()
+    kept.append(text[last:])
+    return status_value, " ".join("".join(kept).split())
+
+
 def list_groups(
     q: str = "",
     days: int | None = None,
@@ -766,15 +794,15 @@ def list_groups(
     page: int = 1,
     page_size: int = PAGE_SIZE,
     webhook: str | None = None,
-    status: str = "unresolved",
+    status: str | None = None,
 ) -> dict[str, Any]:
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
-    where_sql, params = _event_filters(q, days, hours, webhook)
+    status_value, query_text = _extract_status_filter(q, status)
+    where_sql, params = _event_filters(query_text, days, hours, webhook)
     from_sql = (
         "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
     )
-    status_value = (status or "unresolved").strip().lower()
     group_sql = f"""
         SELECT e.summary AS summary,
                COALESCE(e.webhook_id, -1) AS webhook_key,
@@ -916,6 +944,7 @@ def list_groups(
         "total_pages": total_pages,
         "histogram_start": _epoch_to_iso(start_epoch),
         "histogram_end": _epoch_to_iso(end_epoch),
+        "status": status_value,
         "status_counts": status_counts,
     }
 
