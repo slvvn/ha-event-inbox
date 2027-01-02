@@ -1543,13 +1543,14 @@ function EventsView(props) {
       }
       return;
     }
-    if (
-      event.key === "Backspace" &&
-      !event.currentTarget.value &&
-      props.webhook()
-    ) {
-      event.preventDefault();
-      removeWebhook();
+    if (event.key === "Backspace" && !event.currentTarget.value) {
+      if (props.webhook()) {
+        event.preventDefault();
+        removeWebhook();
+      } else if (props.status() !== "all") {
+        event.preventDefault();
+        removeStatusFilter();
+      }
     }
   }
 
@@ -1651,27 +1652,6 @@ function EventsView(props) {
                   aria-hidden="true"
                 >
                   <path d="m6 9 6 6 6-6" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                class="search-token-remove"
-                aria-label={`Remove status filter ${STATUS_LABELS[props.status()]}`}
-                title="Remove status filter"
-                onClick={removeStatusFilter}
-              >
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.2"
-                  stroke-linecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M18 6 6 18" />
-                  <path d="m6 6 12 12" />
                 </svg>
               </button>
             </span>
