@@ -237,7 +237,32 @@ function buildSearchAutocomplete(
   recentSearches
 ) {
   if (!value.trim()) {
-    const items = [];
+    const items = [
+      {
+        kind: "filter",
+        prefix: "network:",
+        label: "network:",
+        hint: "Filter by network field",
+        group: "Filters",
+        optionId: optionIdFor("filter", "network"),
+      },
+      {
+        kind: "filter",
+        prefix: "webhook:",
+        label: "webhook:",
+        hint: "Filter by webhook",
+        group: "Filters",
+        optionId: optionIdFor("filter", "webhook"),
+      },
+      {
+        kind: "filter",
+        prefix: "status:",
+        label: "status:",
+        hint: "unresolved · resolved · all",
+        group: "Filters",
+        optionId: optionIdFor("filter", "status"),
+      },
+    ];
     if (webhookState === "ready") {
       items.push(...webhookPickerItems(webhookNames, currentWebhook));
     }
@@ -1395,6 +1420,15 @@ function EventsView(props) {
       commitFreeText(item.query);
       closeMenus();
       focusInput();
+      return;
+    }
+    if (item.kind === "filter") {
+      setTokenError("");
+      const next = replaceFragment(inputValue(), item.prefix);
+      setInputValue(next);
+      setSuggestIndex(-1);
+      setSuggestOpen(true);
+      searchInput?.focus();
       return;
     }
     if (item.kind === "network") {
