@@ -136,9 +136,12 @@ def _decode_event_body(body_text: str, body_json: str | None) -> tuple[Any, bool
     return extract.parse_json_text(body_text or "")
 
 
+_SUMMARY_MIGRATION_MARKER = "summary_rule_network_alias_v1"
+
+
 def _migrate_summaries(conn: sqlite3.Connection) -> None:
-    """Recompute stored summaries once after the title extraction rule changes."""
-    if _get_setting(conn, "summary_rule_name_policy") == "1":
+    """Recompute stored summaries once after summary extraction rules change."""
+    if _get_setting(conn, _SUMMARY_MIGRATION_MARKER) == "1":
         return
     rows = conn.execute("SELECT id, body_text, body_json FROM events").fetchall()
     for row in rows:
@@ -150,6 +153,7 @@ def _migrate_summaries(conn: sqlite3.Connection) -> None:
             (summary, subtitle, row["id"]),
         )
     _set_setting(conn, "summary_rule_name_policy", "1")
+    _set_setting(conn, _SUMMARY_MIGRATION_MARKER, "1")
 
 
 def _normalize_payload(parsed: Any, is_json: bool, body_text: str) -> dict[str, Any]:
@@ -208,6 +212,7 @@ def _migrate_payloads(conn: sqlite3.Connection) -> bool:
         )
     _set_setting(conn, "payload_rule_forward_v2", "1")
     _set_setting(conn, "summary_rule_name_policy", "1")
+    _set_setting(conn, _SUMMARY_MIGRATION_MARKER, "1")
     return True
 
 
@@ -355,6 +360,7 @@ def init_db() -> None:
             # Nothing to scan or rewrite on a fresh database; record the
             # one-shot event migrations immediately.
             _set_setting(conn, "summary_rule_name_policy", "1")
+            _set_setting(conn, _SUMMARY_MIGRATION_MARKER, "1")
             _set_setting(conn, "payload_rule_forward_v2", "1")
             _set_setting(conn, "network_rule_v1", "1")
             _set_setting(conn, "network_rule_v2", "1")

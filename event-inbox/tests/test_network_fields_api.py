@@ -144,6 +144,37 @@ class NetworkFieldsApiTest(unittest.TestCase):
         self.assertEqual(event["body_json"]["network"]["policy"], "Canonical Policy")
         self.assertEqual(event["summary"], "Derived Policy — Canonical Policy")
 
+    def test_summary_lookup_keeps_layer_priority_for_client_and_destination(self) -> None:
+        payload = {
+            "parameters": {
+                "client_alias": "Params Client",
+                "source": "Params Source",
+            },
+            "source": "Top Source",
+        }
+        raw = json.dumps(payload)
+        summary, subtitle = extract.build_summary(payload, raw, True)
+        self.assertEqual(summary, "Params Client")
+        self.assertEqual(subtitle, "")
+
+        payload = {
+            "name": "Net",
+            "network": {"destination_domain": "network.example"},
+            "parameters": {
+                "destination": "Param Destination",
+                "UNIFIpolicyName": "Block Policy",
+            },
+        }
+        raw = json.dumps(payload)
+        summary, subtitle = extract.build_summary(payload, raw, True)
+        self.assertEqual(summary, "Net — Block Policy")
+        self.assertEqual(subtitle, "Event → network.example · Block Policy")
+
+        device = {"source": "Top Source"}
+        raw = json.dumps(device)
+        summary, _ = extract.build_summary(device, raw, True)
+        self.assertEqual(summary, "Top Source")
+
     def test_destination_preview_uses_canonical_network_keys(self) -> None:
         domain_only = {
             "name": "Domain Event",

@@ -43,6 +43,7 @@ CREATE TABLE settings (
 MARKERS = (
     "webhooks_migrated",
     "summary_rule_name_policy",
+    "summary_rule_network_alias_v1",
     "payload_rule_forward_v2",
     "network_rule_v1",
     "network_rule_v2",
@@ -229,6 +230,7 @@ class MigrationMarkersTest(unittest.TestCase):
         conn = self._create_legacy_db(
             {
                 "webhooks_migrated": "1",
+                "summary_rule_name_policy": "1",
                 "payload_rule_forward_v2": "1",
                 "network_rule_v1": "1",
                 "network_rule_v2": "1",
@@ -245,6 +247,48 @@ class MigrationMarkersTest(unittest.TestCase):
         self.assertIsNone(event["body_original"])
         self.assertEqual(event["body_json"], json.loads(normalized))
         self._assert_grouped_index()
+
+    def test_network_alias_migration_recomputes_old_marked_summaries(self) -> None:
+        normalized = json.dumps(
+            {
+                "name": "Drift",
+                "message": "",
+                "parameters": {
+                    "policy_name": "Legacy",
+                    "policy": "Canon",
+                    "severity": "high",
+                },
+            }
+        )
+        original = '{\n  "raw": "original payload"\n}'
+        conn = self._create_legacy_db(
+            {
+                "webhooks_migrated": "1",
+                "summary_rule_name_policy": "1",
+                "payload_rule_forward_v2": "1",
+                "network_rule_v1": "1",
+                "network_rule_v2": "1",
+            }
+        )
+        row_id = self._insert_row(
+            conn, normalized, normalized, summary="Drift — Legacy"
+        )
+        conn.execute(
+            "UPDATE events SET body_original = ?, subtitle = ? WHERE id = ?",
+            (original, "old subtitle", row_id),
+        )
+        conn.commit()
+
+        db.init_db()
+
+        self.assertEqual(self._markers(), {key: "1" for key in MARKERS})
+        event = db.get_event(row_id)
+        self.assertEqual(event["summary"], "Drift — Canon")
+        self.assertEqual(event["subtitle"], "Event · Canon")
+        self.assertEqual(event["body_original"], original)
+        self.assertEqual(event["body_text"], normalized)
+        self.assertEqual(event["body_json"], json.loads(normalized))
+        self.assertEqual(event["body_json"]["parameters"]["severity"], "high")
 
 
 if __name__ == "__main__":

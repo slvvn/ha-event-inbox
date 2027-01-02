@@ -268,6 +268,7 @@ class PayloadPreservationTest(unittest.TestCase):
             {
                 "webhooks_migrated": "1",
                 "summary_rule_name_policy": "1",
+                "summary_rule_network_alias_v1": "1",
                 "payload_rule_forward_v2": "1",
                 "network_rule_v1": "1",
                 "network_rule_v2": "1",
@@ -304,6 +305,7 @@ class PayloadPreservationTest(unittest.TestCase):
             {
                 "webhooks_migrated": "1",
                 "summary_rule_name_policy": "1",
+                "summary_rule_network_alias_v1": "1",
                 "payload_rule_forward_v2": "1",
                 "network_rule_v1": "1",
             }

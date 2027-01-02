@@ -44,6 +44,7 @@ CREATE INDEX idx_events_group_key ON events(group_key);
 MIGRATION_MARKERS = {
     "webhooks_migrated": "1",
     "summary_rule_name_policy": "1",
+    "summary_rule_network_alias_v1": "1",
     "payload_rule_forward_v2": "1",
     "network_rule_v1": "1",
     "network_rule_v2": "1",

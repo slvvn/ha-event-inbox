@@ -91,14 +91,40 @@ def network_field_aliases(key: str) -> tuple[str, ...]:
     return field.aliases if field is not None else ()
 
 
-# Destination preview fallback keys after the canonical `destination` aliases.
-# These are canonical field keys (plus the legacy `destination_name` key) so
-# the summary preview stays aligned with what the Network card displays.
-_DESTINATION_PREVIEW_KEYS = (
-    "destination_ip",
-    "destination_name",
-    "destination_domain",
-)
+def _source_summary_keys() -> list[str]:
+    """Source/device summary keys derived from canonical source aliases.
+
+    Legacy `client_alias`/`client_name` keys are checked just before the
+    canonical `source` alias, matching the historical per-layer priority.
+    """
+    source = NETWORK_FIELD_BY_KEY["source"]
+    keys: list[str] = []
+    for alias in source.aliases:
+        if alias == source.key:
+            keys.extend(["client_alias", "client_name"])
+        keys.append(alias)
+    return keys
+
+
+def _destination_summary_keys() -> list[str]:
+    """Destination preview keys derived from canonical destination metadata.
+
+    Canonical destination aliases are followed by the canonical destination IP
+    and domain field keys, preserving the legacy `destination_name` preview
+    key between them.
+    """
+    destination = NETWORK_FIELD_BY_KEY["destination"]
+    keys = list(destination.aliases)
+    preview_field_keys = {
+        f"{destination.key}_ip",
+        f"{destination.key}_domain",
+    }
+    for field in NETWORK_FIELDS:
+        if field.key in preview_field_keys:
+            keys.append(field.key)
+            if field.key.endswith("_ip"):
+                keys.append(f"{destination.key}_name")
+    return keys
 
 
 def parse_json_text(text: str) -> tuple[bool, Any]:
@@ -369,8 +395,7 @@ def build_summary(parsed: Any, raw_text: str, is_json: bool) -> tuple[str, str]:
         if is_petkit:
             petkit_maps, petkit_content = _petkit_maps(parsed)
         device = (
-            _first(maps, list(network_field_aliases("source")))
-            or _first(maps, ["client_alias", "client_name"])
+            _first(maps, _source_summary_keys())
             or _lookup_matching(maps, ("src",), ("alias", "host", "name"))
             or _first(maps, list(network_field_aliases("source_ip")))
             or _first(
@@ -380,9 +405,7 @@ def build_summary(parsed: Any, raw_text: str, is_json: bool) -> tuple[str, str]:
         )
         message = _first(maps, ["message", "msg", "description"])
         policy = _first(maps, list(network_field_aliases("policy")))
-        destination = _first(
-            maps, list(network_field_aliases("destination"))
-        ) or _first(maps, list(_DESTINATION_PREVIEW_KEYS))
+        destination = _first(maps, _destination_summary_keys())
 
         petkit_detail = (
             _petkit_detail(petkit_maps, petkit_content, event_type)
