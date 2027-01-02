@@ -327,9 +327,9 @@ Event list rows shall classify groups by latest matching event in this priority:
 
 ### 6.2 Search language
 
-The query string `q` shall support:
+The query string `q` shall support the tokens below. `status:` tokens shall apply to group listing (`GET /api/groups`) and the UI group search only; event-level listing (`GET /api/events`, MCP `list_events`) shall not interpret `status:` tokens (they remain free text there) and shall apply `network:` tokens plus free text.
 
-- `status:unresolved`, `status:resolved`, `status:all` — status token; stripped from free text; last valid token wins; default when absent is `unresolved`.
+- `status:unresolved`, `status:resolved`, `status:all` — group status token for `GET /api/groups` and the UI group search; stripped from free text; last valid token wins; default when absent is `unresolved`. Not parsed by event-level list endpoints.
 - `network:<key>` — matches events whose `body_json.network.<key>` is present and non-empty.
 - `network:<key>=<value>` or `network:<key>="<quoted value>"` — case-insensitive substring match of stringified network field value against `value`.
   - Supported keys are the 19 predefined keys from §5.2.
@@ -408,7 +408,7 @@ Authentication:
 
 Tools:
 
-- `list_events(q="", range_days=None, range_hours=None, webhook=None, page=1, page_size=50)` — newest first, 1-based page, page_size clamped 1–100, range_hours takes precedence, webhook exact name filter; `q` searches summary and subtitle only per §6.2 (and supports tokens).
+- `list_events(q="", range_days=None, range_hours=None, webhook=None, page=1, page_size=50)` — newest first, 1-based page, page_size clamped 1–100, range_hours takes precedence, webhook exact name filter; `q` searches summary and subtitle only per §6.2 and supports `network:` tokens but not `status:` tokens (status filtering is group-level via `/api/groups`).
 - `get_event(event_id)` — returns full event or raises `ValueError("Event <id> not found")`.
 - `list_webhooks()` — returns `{webhooks: [...]}`.
 - `create_webhook(name)` — trims; raises for empty or >80 chars.

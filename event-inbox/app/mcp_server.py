@@ -39,7 +39,11 @@ async def list_events(
 ) -> dict[str, Any]:
     """List stored events, newest first.
 
-    q searches summary, payload text, source IP, content type and webhook name.
+    q free-text terms match summary and subtitle only (case-insensitive, AND,
+    never payload body, source IP, content type or webhook name). Supports
+    network:<key> and network:<key>=<value> filter tokens (quote values
+    containing spaces). status: filtering is group-level via /api/groups;
+    status tokens are not parsed by this tool.
     range_days limits results to the last N days (optional).
     range_hours limits results to the last N hours (optional, takes precedence over range_days).
     webhook filters to events received by that webhook name.

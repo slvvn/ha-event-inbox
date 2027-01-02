@@ -8,6 +8,18 @@ the history in a fast, Sentry-like UI.
   to 64 KB, no schema required
 - **Multiple webhooks:** create separate named URLs/tokens in Settings (e.g.
   UniFi alarms, backups, scripts); each event records which webhook received it
+- **Grouping & resolution:** repeated events are grouped by webhook and summary;
+  the list defaults to unresolved groups, and groups can be resolved or
+  unresolved. A newer event in a resolved group reopens it automatically.
+- **Search & filters:** filter by status, webhook, time range, and structured
+  network fields; free text matches group summary and subtitle only. The search
+  bar uses filter tags with autocomplete for webhook names, network keys, and
+  observed network values.
+- **Structured payloads:** UniFi-style network payloads get a `"Name — Policy"`
+  summary (device/destination in the subtitle) plus network detail and network
+  distribution cards. PetKit T4 local add-on events are recognized and shown
+  with a dedicated PetKit detail card. Other JSON and plain-text payloads are
+  preserved and displayed as-is.
 - **UI:** HA ingress panel **Event Monitor** (authenticated by Home Assistant,
   UI port 8098 is not exposed on the LAN)
 - **Storage:** SQLite at `/data/events.db`, 90-day retention by default
@@ -21,21 +33,48 @@ the history in a fast, Sentry-like UI.
 4. Open **Event Monitor** in the sidebar, go to **Settings**, and copy a
    webhook URL
 
+On first start the app creates a starter webhook named `Default` so a working
+URL is available immediately.
+
 ## Use with UniFi Alarm Manager
 
 In the UniFi console create an Alarm Manager alarm and add a **Webhook**
 action with the Event Monitor URL (`http://<HA-host>:8099/hook/<token>`, POST).
 Existing Home Assistant alarm notifications can stay as a second action.
 
-The demo payloads work out of the box; UniFi alarms get a "Name — Device"
-summary and best-effort device/policy/traffic fields in the event detail.
+UniFi alarms get a `"Name — Policy"` summary; the device/destination appears in
+the subtitle and best-effort policy/traffic fields in the event detail.
+
+## Search syntax
+
+`status:` tokens apply to group listing (`GET /api/groups` and the UI group
+search). Event-level listing (`GET /api/events` and MCP `list_events`) does not
+interpret `status:` tokens (they remain free text there) and supports
+`network:` tokens plus free text.
+
+- `status:unresolved`, `status:resolved`, `status:all` — group status filter
+  for `/api/groups` and the UI group list (default `unresolved`; the last valid
+  token wins)
+- `network:<key>` — events where the network field is present and non-empty
+- `network:<key>=<value>` or `network:<key>="<quoted value>"` — case-insensitive
+  substring match on the network field value
+- Free text — case-insensitive AND terms matched against summary and subtitle
+  only (not payload body, source IP, content type, or webhook name)
+
+Supported network keys: `action`, `direction`, `protocol`, `source`,
+`source_ip`, `source_port`, `source_mac`, `source_zone`, `destination`,
+`destination_ip`, `destination_port`, `destination_domain`,
+`destination_zone`, `policy`, `policy_type`, `category`, `application`,
+`risk`, `time`.
+
+Time ranges: `all`, `1h` (also `hour`/`1hour`), `1`, `7`, `30` days.
 
 ## App options
 
 | Option | Default | Description |
 |---|---|---|
-| `retention_days` | `90` | Days to keep events (7–3650), editable in Settings |
-| `webhook_host` | `""` | Host/IP shown in the webhook URL (empty = use current browser hostname) |
+| `retention_days` | `90` | Days to keep events (7–3650). Editable in Settings; the saved value takes precedence over app options/environment. Cleanup runs at startup, hourly, and after saving. |
+| `webhook_host` | `""` | Optional host/IP or complete `http(s)://` base URL used in displayed webhook and MCP URLs (empty = current browser hostname). |
 
 ## MCP server
 
@@ -50,16 +89,45 @@ Copy the endpoint from **Settings → MCP server** and add it as a remote MCP
 server in your client. Rotating the token invalidates the old URL immediately.
 Bearer auth (`Authorization: Bearer <mcp-token>` on `/mcp`) is also accepted.
 
-Tools: `list_events`, `get_event`, `list_webhooks`, `create_webhook`,
-`rotate_webhook`, `delete_webhook`, `get_stats`.
+Tools:
+
+- `list_events(q, range_days, range_hours, webhook, page, page_size)` — newest
+  first; 1-based page, page size 1–100; `q` matches summary/subtitle only and
+  supports `network:` tokens; `status:` filtering is group-level via
+  `/api/groups` and is not parsed here
+- `get_event(event_id)`
+- `list_webhooks()`
+- `create_webhook(name)`
+- `rotate_webhook(webhook_id)`
+- `delete_webhook(webhook_id)` — at least one webhook must remain
+- `get_stats()` — version, retention, event count, database size, oldest/newest
+  event timestamps
 
 ## API
 
-- `GET /api/events?q=&range=&webhook=&summary=&page=` — paged event list (UI port, ingress only)
-- `GET /api/groups?q=&range=&webhook=&page=` — events grouped by webhook + title
+Served on the UI/API listener (port `8098`, ingress only). Payload intake is on
+the intake listener (port `8099`).
+
+- `POST /hook/<token>` — generic intake; returns `202` with `event_id`
+- `GET /healthz` — health check (also on intake listener)
+- `GET /api/events` — params `q` (free text + `network:` tokens; no `status:`
+  parsing), `range`, `webhook`, `summary`, `page`, `page_size`, `include_body`
+  (adds `is_json`/`body_json` to items)
+- `GET /api/groups` — params `q` (free text + `network:` tokens + group-level
+  `status:` tokens), `range`, `webhook`, `status`
+  (`unresolved|resolved|all`, default `unresolved`), `page`, `page_size`;
+  returns groups with counts, status counts, histogram, and resolution state
+- `GET /api/network/values` — params `key`, `range`, `webhook`; distinct values
+  and counts for a network field (top 50)
 - `GET /api/events/{id}` — event detail
-- `GET/POST /api/settings`, `POST /api/mcp/rotate-token`
+- `POST /api/events/{id}/resolve` — resolve the event's group
+- `DELETE /api/events/{id}/resolve` — unresolve the event's group
+- `POST /api/events/prune/{older_than_days}` — delete events older than N days
+  (`0..36500`)
+- `POST /api/events/prune-range/{start_epoch}/{end_epoch}` — delete events in an
+  epoch range
+- `GET/POST /api/settings` — settings/stats/version; `POST` saves retention
+  (7–3650)
 - `GET/POST /api/webhooks`, `POST /api/webhooks/{id}/rotate`,
   `DELETE /api/webhooks/{id}`
-- `POST /hook/<token>` — generic intake on port 8099
-- `GET /healthz`
+- `POST /api/mcp/rotate-token` — rotate the MCP token
