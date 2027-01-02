@@ -7,10 +7,98 @@ UniFi Alarm Manager payloads get a clean "Name — Policy" title when present.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 
 MAX_SUMMARY = 120
 MAX_SUBTITLE = 240
+
+
+@dataclass(frozen=True)
+class NetworkField:
+    """Canonical metadata for one predefined structured network field."""
+
+    key: str
+    label: str
+    aliases: tuple[str, ...]
+
+
+# Single source of truth for network field order, display labels, and
+# derivation aliases. Ordered exactly as specified in
+# RATIONALE_AND_REQUIREMENTS.md section 5.2.
+NETWORK_FIELDS: tuple[NetworkField, ...] = (
+    NetworkField("action", "Action", ("act", "action")),
+    NetworkField("direction", "Direction", ("UNIFIdirection", "direction")),
+    NetworkField("protocol", "Protocol", ("proto", "protocol")),
+    NetworkField(
+        "source",
+        "Source",
+        ("UNIFIsrcClientAlias", "UNIFIsrcClientHostname", "source"),
+    ),
+    NetworkField("source_ip", "Source IP", ("UNIFIsrcClientIp", "source_ip")),
+    NetworkField("source_port", "Source port", ("spt", "source_port")),
+    NetworkField("source_mac", "Source MAC", ("UNIFIsrcClientMac", "source_mac")),
+    NetworkField("source_zone", "Source zone", ("UNIFIsrcZone", "source_zone")),
+    NetworkField(
+        "destination",
+        "Destination",
+        ("UNIFIdstDeviceName", "UNIFIdstDeviceIp", "destination"),
+    ),
+    NetworkField(
+        "destination_ip",
+        "Destination IP",
+        ("dst", "UNIFIdstDeviceIp", "destination_ip"),
+    ),
+    NetworkField(
+        "destination_port", "Destination port", ("dpt", "destination_port")
+    ),
+    NetworkField(
+        "destination_domain",
+        "Destination domain",
+        ("UNIFIdstDomain", "destination_domain"),
+    ),
+    NetworkField(
+        "destination_zone", "Destination zone", ("UNIFIdstZone", "destination_zone")
+    ),
+    NetworkField(
+        "policy",
+        "Policy",
+        ("UNIFIpolicyName", "UNIFIfirewallPolicy", "policy", "policy_name"),
+    ),
+    NetworkField("policy_type", "Policy type", ("UNIFIpolicyType", "policy_type")),
+    NetworkField("category", "Category", ("UNIFIcategory", "category")),
+    NetworkField("application", "Application", ("app", "application")),
+    NetworkField("risk", "Risk", ("UNIFIrisk", "risk")),
+    NetworkField("time", "Time", ("UNIFIutcTime", "UNIFItcTime", "time")),
+)
+
+NETWORK_FIELD_BY_KEY: dict[str, NetworkField] = {
+    field.key: field for field in NETWORK_FIELDS
+}
+NETWORK_FIELD_KEYS: tuple[str, ...] = tuple(field.key for field in NETWORK_FIELDS)
+NETWORK_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
+    field.key: field.aliases for field in NETWORK_FIELDS
+}
+
+
+def network_field_metadata() -> list[dict[str, str]]:
+    """Return ordered key/label metadata served to the UI."""
+    return [{"key": field.key, "label": field.label} for field in NETWORK_FIELDS]
+
+
+def network_field_aliases(key: str) -> tuple[str, ...]:
+    field = NETWORK_FIELD_BY_KEY.get(key)
+    return field.aliases if field is not None else ()
+
+
+# Destination preview fallback keys after the canonical `destination` aliases.
+# These are canonical field keys (plus the legacy `destination_name` key) so
+# the summary preview stays aligned with what the Network card displays.
+_DESTINATION_PREVIEW_KEYS = (
+    "destination_ip",
+    "destination_name",
+    "destination_domain",
+)
 
 
 def parse_json_text(text: str) -> tuple[bool, Any]:
@@ -281,38 +369,20 @@ def build_summary(parsed: Any, raw_text: str, is_json: bool) -> tuple[str, str]:
         if is_petkit:
             petkit_maps, petkit_content = _petkit_maps(parsed)
         device = (
-            _first(
-                maps,
-                [
-                    "UNIFIsrcClientAlias",
-                    "UNIFIsrcClientHostname",
-                    "client_alias",
-                    "client_name",
-                    "source",
-                ],
-            )
+            _first(maps, list(network_field_aliases("source")))
+            or _first(maps, ["client_alias", "client_name"])
             or _lookup_matching(maps, ("src",), ("alias", "host", "name"))
-            or _first(maps, ["UNIFIsrcClientIp"])
+            or _first(maps, list(network_field_aliases("source_ip")))
             or _first(
                 maps,
                 ["device", "host", "hostname", "source_name", "device_name"],
             )
         )
         message = _first(maps, ["message", "msg", "description"])
-        policy = _first(
-            maps, ["UNIFIpolicyName", "UNIFIfirewallPolicy", "policy_name", "policy"]
-        )
+        policy = _first(maps, list(network_field_aliases("policy")))
         destination = _first(
-            maps,
-            [
-                "UNIFIdstDeviceName",
-                "UNIFIdstDeviceIp",
-                "destination",
-                "destination_ip",
-                "destination_name",
-                "destination_domain",
-            ],
-        )
+            maps, list(network_field_aliases("destination"))
+        ) or _first(maps, list(_DESTINATION_PREVIEW_KEYS))
 
         petkit_detail = (
             _petkit_detail(petkit_maps, petkit_content, event_type)

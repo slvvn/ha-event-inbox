@@ -198,7 +198,7 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
 For valid JSON object events (after any network derivation), summary extraction shall inspect structured sources in priority order: network object, `parameters` object, then top-level object.
 
 - `name` comes from `name`, `title`, `event`, `alert`, or `summary`.
-- `policy` comes from UniFi policy keys (`UNIFIpolicyName`, `UNIFIfirewallPolicy`, `policy_name`, `policy`).
+- `policy` comes from UniFi policy keys in the canonical §5.2 alias order (`UNIFIpolicyName`, `UNIFIfirewallPolicy`, `policy`, `policy_name`).
 - Summary priority:
   1. `name` and `policy` → `"<name> — <policy>"`.
   2. `name` → `name`.
@@ -217,30 +217,31 @@ For valid JSON object events (after any network derivation), summary extraction 
 
 ### 5.2 Structured `network` object
 
-The top-level `network` object identifies a network event. Derivation from `parameters` shall populate only non-empty scalar fields using this ordered source mapping:
+The top-level `network` object identifies a network event. Derivation from `parameters` shall populate only non-empty scalar fields using this ordered canonical field metadata table (field key, display label, and alias order):
 
-| Field | Source keys (first non-empty) |
-|---|---|
-| `action` | `act`, `action` |
-| `direction` | `UNIFIdirection`, `direction` |
-| `protocol` | `proto`, `protocol` |
-| `source` | `UNIFIsrcClientAlias`, `UNIFIsrcClientHostname`, `source` |
-| `source_ip` | `UNIFIsrcClientIp`, `source_ip` |
-| `source_port` | `spt`, `source_port` |
-| `source_mac` | `UNIFIsrcClientMac`, `source_mac` |
-| `source_zone` | `UNIFIsrcZone`, `source_zone` |
-| `destination` | `UNIFIdstDeviceName`, `UNIFIdstDeviceIp`, `destination` |
-| `destination_ip` | `dst`, `UNIFIdstDeviceIp`, `destination_ip` |
-| `destination_port` | `dpt`, `destination_port` |
-| `destination_domain` | `UNIFIdstDomain`, `destination_domain` |
-| `destination_zone` | `UNIFIdstZone`, `destination_zone` |
-| `policy` | `UNIFIpolicyName`, `UNIFIfirewallPolicy`, `policy`, `policy_name` |
-| `policy_type` | `UNIFIpolicyType`, `policy_type` |
-| `category` | `UNIFIcategory`, `category` |
-| `application` | `app`, `application` (ignore literal `"network"` for derived app) |
-| `risk` | `UNIFIrisk`, `risk` |
-| `time` | `UNIFIutcTime`, `UNIFItcTime`, `time` |
+| Field | Label | Source keys (first non-empty) |
+|---|---|---|
+| `action` | Action | `act`, `action` |
+| `direction` | Direction | `UNIFIdirection`, `direction` |
+| `protocol` | Protocol | `proto`, `protocol` |
+| `source` | Source | `UNIFIsrcClientAlias`, `UNIFIsrcClientHostname`, `source` |
+| `source_ip` | Source IP | `UNIFIsrcClientIp`, `source_ip` |
+| `source_port` | Source port | `spt`, `source_port` |
+| `source_mac` | Source MAC | `UNIFIsrcClientMac`, `source_mac` |
+| `source_zone` | Source zone | `UNIFIsrcZone`, `source_zone` |
+| `destination` | Destination | `UNIFIdstDeviceName`, `UNIFIdstDeviceIp`, `destination` |
+| `destination_ip` | Destination IP | `dst`, `UNIFIdstDeviceIp`, `destination_ip` |
+| `destination_port` | Destination port | `dpt`, `destination_port` |
+| `destination_domain` | Destination domain | `UNIFIdstDomain`, `destination_domain` |
+| `destination_zone` | Destination zone | `UNIFIdstZone`, `destination_zone` |
+| `policy` | Policy | `UNIFIpolicyName`, `UNIFIfirewallPolicy`, `policy`, `policy_name` |
+| `policy_type` | Policy type | `UNIFIpolicyType`, `policy_type` |
+| `category` | Category | `UNIFIcategory`, `category` |
+| `application` | Application | `app`, `application` (ignore literal `"network"` for derived app) |
+| `risk` | Risk | `UNIFIrisk`, `risk` |
+| `time` | Time | `UNIFIutcTime`, `UNIFItcTime`, `time` |
 
+- This table shall be the single canonical definition used by network derivation, summary extraction (source/device, policy, and destination preview), search key validation, network value filtering, event detail display, distribution labels, and the network field metadata endpoint; the UI shall load field keys and labels from `GET /api/network/fields` rather than duplicating them.
 - Additional keys present in an incoming `network` object shall be preserved and displayed after the predefined fields.
 - A group is classified as a network group when its latest matching event has a JSON object `body_json.network`.
 - UI event rows shall show a network-node icon for network events.
@@ -360,7 +361,7 @@ Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates leg
 - Backspace on an empty input removes the rightmost filter: webhook tag, then last network tag, then status tag (which sets status to `all`). No individual × remove buttons on status/network tags.
 - Invalid/dangling tokens show inline errors and do not become literal searches; invalid drafts revert on blur/leave.
 - Empty-focus menu shall show only the available filter prefixes (`network:`, `webhook:`, `status:`). No recent searches, no webhook value list, no `All webhooks` pseudo-entry, and no group headings shall be shown there.
-- Typing `webhook:` autocompletes configured webhooks, ranked exact → prefix → substring then event count; only real webhooks are listed. Typing `network:` lists the 19 field keys (prefix/substring ranking), selecting a key inserts `network:<key>=`.
+- Typing `webhook:` autocompletes configured webhooks, ranked exact → prefix → substring then event count; only real webhooks are listed. Typing `network:` lists the field keys from `GET /api/network/fields` (prefix/substring ranking), selecting a key inserts `network:<key>=`.
 - Typing `network:<key>=` fetches distinct values from `/api/network/values` for the active range/webhook, filtered by partial typed value (prefix prioritized then frequency), showing event counts and quoting values containing spaces on selection; selection adds the tag directly.
 - Keyboard: ArrowUp/Down moves active suggestion only on user action; Enter commits active option or free text; Tab accepts active option; Escape closes menus/clears text/removes webhook in order; search input is a combobox with listbox options, stable option IDs, `aria-controls` only when open, `aria-activedescendant` only when active.
 - Empty states shall distinguish: contextual “No matching events” with clear options; “No unresolved events”/“No resolved events” with switch button when only opposite status exists; “No events in <range>” with Search all time; “No events yet” only with All time and no filters.
@@ -383,6 +384,7 @@ All UI/API endpoints shall be served on the UI listener and require Home Assista
 | GET | `/healthz` | `{"ok": true}` (also on intake listener). |
 | GET | `/api/events` | Params `q`, `range`, `webhook`, `webhook_id` (positive id, `-1` = events with null `webhook_id`, omitted = all), `summary`, `page`, `page_size`, `include_body`; see §6.4. |
 | GET | `/api/groups` | Params `q`, `range`, `webhook`, `status` (default unresolved; validates `unresolved|resolved|all`), `page`, `page_size`; see §6.4. |
+| GET | `/api/network/fields` | Returns `{"fields":[{"key": <key>, "label": <label>}, ...]}` for the 19 predefined network fields in canonical §5.2 order. |
 | GET | `/api/network/values` | Params `key`, `range`, `webhook`; returns `{key, values:[{value,count}]}` for valid network keys, sorted count desc then value, capped at 50. |
 | GET | `/api/events/<id>` | Full event metadata plus `body_json`, `body_text`, `webhook_name`; 404 if missing. |
 | GET | `/api/events/<id>/group` | Server-side aggregate history for the event's full unfiltered group `(webhook_id or -1, summary)`; 404 if the event is missing. Returns `webhook_id`, `summary`, `total`, `first_seen`, `last_seen`, `older_event_id`/`newer_event_id` (nullable immediate neighbor ids in `received_at DESC, id DESC` list order), `histogram` as `{start, end, buckets: [{start, end, count}]}` (24 equal all-time buckets in epoch milliseconds), and `distribution` as `[{key: <display label>, total, values: [{value, count}]}]` for network keys present on the current event, with values sorted count descending then value ascending. Excludes event lists and payload bodies. |

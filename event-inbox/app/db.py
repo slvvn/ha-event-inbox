@@ -210,52 +210,20 @@ def _migrate_payloads(conn: sqlite3.Connection) -> None:
     _set_setting(conn, "payload_rule_forward_v2", "1")
 
 
-_NETWORK_FIELD_SOURCES = [
-    ("action", ("act", "action")),
-    ("direction", ("UNIFIdirection", "direction")),
-    ("protocol", ("proto", "protocol")),
-    (
-        "source",
-        ("UNIFIsrcClientAlias", "UNIFIsrcClientHostname", "source"),
-    ),
-    ("source_ip", ("UNIFIsrcClientIp", "source_ip")),
-    ("source_port", ("spt", "source_port")),
-    ("source_mac", ("UNIFIsrcClientMac", "source_mac")),
-    ("source_zone", ("UNIFIsrcZone", "source_zone")),
-    (
-        "destination",
-        ("UNIFIdstDeviceName", "UNIFIdstDeviceIp", "destination"),
-    ),
-    ("destination_ip", ("dst", "UNIFIdstDeviceIp", "destination_ip")),
-    ("destination_port", ("dpt", "destination_port")),
-    ("destination_domain", ("UNIFIdstDomain", "destination_domain")),
-    ("destination_zone", ("UNIFIdstZone", "destination_zone")),
-    (
-        "policy",
-        ("UNIFIpolicyName", "UNIFIfirewallPolicy", "policy", "policy_name"),
-    ),
-    ("policy_type", ("UNIFIpolicyType", "policy_type")),
-    ("category", ("UNIFIcategory", "category")),
-    ("application", ("app", "application")),
-    ("risk", ("UNIFIrisk", "risk")),
-    ("time", ("UNIFIutcTime", "UNIFItcTime", "time")),
-]
-
-
 def _derive_network(params: Any) -> dict[str, Any]:
     if not isinstance(params, dict):
         return {}
     network: dict[str, Any] = {}
-    for field, keys in _NETWORK_FIELD_SOURCES:
-        for key in keys:
+    for field in extract.NETWORK_FIELDS:
+        for key in field.aliases:
             value = params.get(key)
             if (
                 value is not None
                 and value != ""
                 and not isinstance(value, (dict, list))
-                and not (field == "application" and value == "network")
+                and not (field.key == "application" and value == "network")
             ):
-                network[field] = value
+                network[field.key] = value
                 break
     return network
 
@@ -713,7 +681,7 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-_NETWORK_FILTER_KEYS = {field for field, _ in _NETWORK_FIELD_SOURCES}
+_NETWORK_FILTER_KEYS = set(extract.NETWORK_FIELD_KEYS)
 _NETWORK_TOKEN_RE = re.compile(
     r'(?<!\S)network:([A-Za-z0-9_]+)(?:=(?:"([^"]*)"|(\S*)))?(?=\s|$)',
     re.IGNORECASE,
@@ -1148,8 +1116,10 @@ def network_values(
     webhook: str | None = None,
 ) -> list[dict[str, Any]]:
     field = (key or "").strip().lower()
-    if field not in _NETWORK_FILTER_KEYS:
+    canonical = extract.NETWORK_FIELD_BY_KEY.get(field)
+    if canonical is None:
         return []
+    field = canonical.key
     where_sql, params = _event_filters("", days, hours, webhook)
     from_sql = "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
     conditions = ["json_valid(e.body_json) = 1"]
@@ -1206,29 +1176,6 @@ def get_event(event_id: int) -> dict[str, Any] | None:
     return item
 
 
-_NETWORK_DISPLAY_LABELS = [
-    ("action", "Action"),
-    ("direction", "Direction"),
-    ("protocol", "Protocol"),
-    ("source", "Source"),
-    ("source_ip", "Source IP"),
-    ("source_port", "Source port"),
-    ("source_mac", "Source MAC"),
-    ("source_zone", "Source zone"),
-    ("destination", "Destination"),
-    ("destination_ip", "Destination IP"),
-    ("destination_port", "Destination port"),
-    ("destination_domain", "Destination domain"),
-    ("destination_zone", "Destination zone"),
-    ("policy", "Policy"),
-    ("policy_type", "Policy type"),
-    ("category", "Category"),
-    ("application", "Application"),
-    ("risk", "Risk"),
-    ("time", "Time"),
-]
-
-
 def _network_labels_for_current(raw_json: str | None) -> list[tuple[str, str]]:
     """Return the current event's network keys/labels in extractNetworkFields order."""
     if not raw_json:
@@ -1244,12 +1191,12 @@ def _network_labels_for_current(raw_json: str | None) -> list[tuple[str, str]]:
         return []
     labels: list[tuple[str, str]] = []
     seen: set[str] = set()
-    for key, label in _NETWORK_DISPLAY_LABELS:
-        value = network.get(key)
+    for field in extract.NETWORK_FIELDS:
+        value = network.get(field.key)
         if value is None or value == "":
             continue
-        seen.add(key)
-        labels.append((key, label))
+        seen.add(field.key)
+        labels.append((field.key, field.label))
     for key in network:
         if key in seen:
             continue

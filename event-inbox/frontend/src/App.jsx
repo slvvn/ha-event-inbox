@@ -19,9 +19,10 @@ import {
   fmtBucketRange,
   fmtDate,
   fmtShortDate,
+  hasNetworkKey,
   highlightJson,
   kindOf,
-  NETWORK_FIELD_DEFS,
+  networkFieldDefs,
   prettyText,
   relTime,
   watchThemeChanges,
@@ -39,8 +40,6 @@ const RANGE_LABELS = {
   "7": "Last 7 days",
   "30": "Last 30 days",
 };
-const NETWORK_KEYS = new Set(NETWORK_FIELD_DEFS.map(([key]) => key));
-
 function networkTokenKey(token) {
   const match = String(token || "").match(/^network:([a-z0-9_]+)/i);
   return match ? match[1].toLowerCase() : "";
@@ -62,7 +61,7 @@ function parseSearchState(query) {
   text = text.replace(
     /(?:^|\s)(network:[a-z0-9_]+(?:=(?:"[^"]*"|\S*))?)(?=\s|$)/gi,
     (match, token) => {
-      if (!NETWORK_KEYS.has(networkTokenKey(token))) return match;
+      if (!hasNetworkKey(networkTokenKey(token))) return match;
       tags.push(token.trim());
       return " ";
     }
@@ -98,7 +97,7 @@ function absorbSearchTokens(text, status, tags, allowTrailing) {
     /(^|\s)(network:([a-z0-9_]+)(?:=(?:"([^"]*)"|(\S*))?)?)(?=\s|$)/gi,
     (match, lead, token, key, quoted, unquoted, offset, full) => {
       const lower = key.toLowerCase();
-      if (!NETWORK_KEYS.has(lower)) return match;
+      if (!hasNetworkKey(lower)) return match;
       const atEnd = offset + match.length === full.length;
       const quotedComplete = token.includes('="') && token.endsWith('"');
       if (atEnd && !allowTrailing && !quotedComplete) return match;
@@ -139,7 +138,7 @@ function validateNetworkTokens(value) {
     const keyMatch = rest.match(/^([A-Za-z0-9_]*)/);
     const key = keyMatch ? keyMatch[1] : "";
     if (!key) return 'Choose a network field after "network:"';
-    if (!NETWORK_KEYS.has(key.toLowerCase())) {
+    if (!hasNetworkKey(key.toLowerCase())) {
       return `Unknown network field "${key}"`;
     }
     const afterKey = rest.slice(key.length);
@@ -310,7 +309,7 @@ function buildSearchAutocomplete(
     if (val.includes("=")) {
       const eq = val.indexOf("=");
       const fieldKey = val.slice(0, eq).toLowerCase();
-      if (!NETWORK_KEYS.has(fieldKey)) {
+      if (!hasNetworkKey(fieldKey)) {
         return { open: false, items: [] };
       }
       const rawPartial = val.slice(eq + 1);
@@ -378,10 +377,10 @@ function buildSearchAutocomplete(
       if (name.startsWith(q)) return 0;
       return name.includes(q) ? 1 : -1;
     };
-    const list = NETWORK_FIELD_DEFS.map(([name, label]) => ({
-      name,
+    const list = networkFieldDefs().map(({ key, label }) => ({
+      name: key,
       label,
-      score: score(name),
+      score: score(key),
     }))
       .filter((field) => field.score >= 0)
       .sort((a, b) => a.score - b.score);
@@ -1076,7 +1075,7 @@ function EventsView(props) {
     const match = fragment.match(/^network:([A-Za-z0-9_]+)=/i);
     const key = match ? match[1].toLowerCase() : "";
     clearTimeout(valueTimer);
-    if (!key || !NETWORK_KEYS.has(key)) {
+    if (!key || !hasNetworkKey(key)) {
       valueRequestId += 1;
       setNetworkValues({ key: "", loading: false, error: "", values: [] });
       return;

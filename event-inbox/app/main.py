@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, extract
 from .mcp_server import MCP_PORT, get_mcp_app
 from .version import APP_VERSION
 
@@ -135,6 +135,11 @@ def api_groups(
         page=max(1, page),
         page_size=max(1, min(100, page_size)),
     )
+
+
+@ui_app.get("/api/network/fields")
+def api_network_fields() -> dict[str, Any]:
+    return {"fields": extract.network_field_metadata()}
 
 
 @ui_app.get("/api/network/values")

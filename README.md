@@ -119,6 +119,8 @@ the intake listener (port `8099`).
   `status:` tokens), `range`, `webhook`, `status`
   (`unresolved|resolved|all`, default `unresolved`), `page`, `page_size`;
   returns groups with counts, status counts, histogram, and resolution state
+- `GET /api/network/fields` — ordered network field metadata
+  `{fields:[{key,label}]}` (the UI loads field keys/labels from here)
 - `GET /api/network/values` — params `key`, `range`, `webhook`; distinct values
   and counts for a network field (top 50)
 - `GET /api/events/{id}` — event detail

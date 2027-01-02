@@ -50,6 +50,9 @@ export const api = {
     const qs = eventParams(options);
     return request("api/groups" + (qs ? "?" + qs : ""));
   },
+  networkFields() {
+    return request("api/network/fields");
+  },
   networkValues({ key = "", range = "", webhook = "" } = {}) {
     const params = new URLSearchParams();
     if (key) params.set("key", key);

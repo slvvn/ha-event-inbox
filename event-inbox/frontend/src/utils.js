@@ -267,27 +267,32 @@ export function flattenPayload(value) {
   return rows;
 }
 
-export const NETWORK_FIELD_DEFS = [
-  ["action", "Action"],
-  ["direction", "Direction"],
-  ["protocol", "Protocol"],
-  ["source", "Source"],
-  ["source_ip", "Source IP"],
-  ["source_port", "Source port"],
-  ["source_mac", "Source MAC"],
-  ["source_zone", "Source zone"],
-  ["destination", "Destination"],
-  ["destination_ip", "Destination IP"],
-  ["destination_port", "Destination port"],
-  ["destination_domain", "Destination domain"],
-  ["destination_zone", "Destination zone"],
-  ["policy", "Policy"],
-  ["policy_type", "Policy type"],
-  ["category", "Category"],
-  ["application", "Application"],
-  ["risk", "Risk"],
-  ["time", "Time"],
-];
+let networkFieldRegistry = [];
+
+export function setNetworkFieldDefs(fields) {
+  networkFieldRegistry = Array.isArray(fields)
+    ? fields
+        .filter(
+          (field) =>
+            field &&
+            typeof field.key === "string" &&
+            field.key &&
+            typeof field.label === "string"
+        )
+        .map((field) => ({ key: field.key, label: field.label }))
+    : [];
+}
+
+export function networkFieldDefs() {
+  return networkFieldRegistry;
+}
+
+export function hasNetworkKey(key) {
+  const lower = String(key || "").toLowerCase();
+  return networkFieldRegistry.some(
+    (field) => field.key.toLowerCase() === lower
+  );
+}
 
 export function extractNetworkFields(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return [];
@@ -306,8 +311,8 @@ export function extractNetworkFields(body) {
       typeof value === "object" ? JSON.stringify(value) : String(value),
     ]);
   };
-  for (const [key, label] of NETWORK_FIELD_DEFS) {
-    add(key, label);
+  for (const field of networkFieldRegistry) {
+    add(field.key, field.label);
   }
   for (const key of Object.keys(network)) {
     if (!seen.has(key)) add(key, key);
