@@ -1,4 +1,4 @@
-"""Tests for grouping, structured search filters, status filters, resolution and ranges."""
+"""Tests for grouping, structured search filters and ranges."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _iso_ago(**kwargs) -> str:
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-class SearchResolutionTest(unittest.TestCase):
+class SearchGroupingTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -93,7 +93,7 @@ class SearchResolutionTest(unittest.TestCase):
         self._insert({"name": "Alarm"}, webhook_id=int(second["id"]))
         self._insert({"name": "Other"}, webhook_id=int(first["id"]))
 
-        response = self.client.get("/api/groups", params={"status": "all"})
+        response = self.client.get("/api/groups")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["total"], 3)
@@ -137,7 +137,7 @@ class SearchResolutionTest(unittest.TestCase):
         ):
             self.assertEqual(ids(non_match), [], non_match)
         groups = self.client.get(
-            "/api/groups", params={"q": "hiddenmarker", "status": "all"}
+            "/api/groups", params={"q": "hiddenmarker"}
         ).json()
         self.assertEqual(groups["total"], 0)
 
@@ -246,16 +246,6 @@ class SearchResolutionTest(unittest.TestCase):
                 self.assertEqual(
                     response.status_code, 400, f"{path} {raw}: {response.text}"
                 )
-        self.assertEqual(
-            self.client.get(
-                "/api/groups",
-                params={
-                    "network_filters": json.dumps([{"key": "bogus"}]),
-                    "status": "all",
-                },
-            ).status_code,
-            400,
-        )
 
     def test_mcp_structured_network_filters_and_validation(self) -> None:
         webhook_id = int(self.default["id"])
@@ -299,201 +289,26 @@ class SearchResolutionTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run(bad_filters)
 
-    def test_status_filter_default_resolved_all_and_validation(self) -> None:
-        group_a = self._insert({"name": "GroupA"})
-        self._insert({"name": "GroupA"})
-        self._insert({"name": "GroupB"})
-
-        resolved = self.client.post(f"/api/events/{group_a}/resolve")
-        self.assertEqual(resolved.status_code, 200)
-
-        default = self.client.get("/api/groups")
-        self.assertEqual(default.status_code, 200)
-        data = default.json()
-        self.assertEqual(data["status"], "unresolved")
-        self.assertEqual(
-            [item["summary"] for item in data["items"]], ["GroupB"]
-        )
-        self.assertEqual(data["status_counts"], {"unresolved": 1, "resolved": 1})
-
-        resolved_resp = self.client.get(
-            "/api/groups", params={"status": "resolved"}
-        ).json()
-        self.assertEqual(resolved_resp["status"], "resolved")
-        self.assertEqual(
-            [item["summary"] for item in resolved_resp["items"]], ["GroupA"]
-        )
-        self.assertTrue(resolved_resp["items"][0]["is_resolved"])
-        self.assertIsNotNone(resolved_resp["items"][0]["resolved_at"])
-        self.assertEqual(
-            resolved_resp["status_counts"], {"unresolved": 1, "resolved": 1}
-        )
-
-        all_resp = self.client.get("/api/groups", params={"status": "all"}).json()
-        self.assertEqual(all_resp["status"], "all")
-        self.assertEqual(
-            sorted(item["summary"] for item in all_resp["items"]),
-            ["GroupA", "GroupB"],
-        )
-        self.assertEqual(
-            all_resp["status_counts"], {"unresolved": 1, "resolved": 1}
-        )
-
-        # status: syntax in q is free text, not a backend status token.
-        token_text = self.client.get(
-            "/api/groups", params={"q": "status:resolved"}
-        ).json()
-        self.assertEqual(token_text["status"], "unresolved")
-        self.assertEqual(token_text["total"], 0)
-
-        invalid = self.client.get("/api/groups", params={"status": "bogus"})
-        self.assertEqual(invalid.status_code, 400)
-        self.assertEqual(
-            invalid.json(),
-            {"detail": "status must be unresolved, resolved or all"},
-        )
-
-    def test_resolve_upto_reopen_and_unresolve(self) -> None:
-        first = self._insert({"name": "Lifecycle"})
-        second = self._insert({"name": "Lifecycle"})
-        webhook_id = int(self.default["id"])
-
-        response = self.client.post(f"/api/events/{first}/resolve")
+    def test_groups_response_has_no_resolution_or_status_fields(self) -> None:
+        self._insert({"name": "Alpha"})
+        self._insert({"name": "Beta"})
+        response = self.client.get("/api/groups")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json(),
-            {
-                "ok": True,
-                "webhook_id": webhook_id,
-                "summary": "Lifecycle",
-                "is_resolved": True,
-                "resolved_upto": second,
-            },
-        )
-        self.assertEqual(
-            self.client.get("/api/groups").json()["total"], 0
-        )
-        self.assertEqual(
-            self.client.get("/api/groups", params={"status": "resolved"}).json()[
-                "total"
-            ],
-            1,
-        )
+        data = response.json()
+        self.assertEqual(data["total"], 2)
+        self.assertNotIn("status", data)
+        self.assertNotIn("status_counts", data)
+        for item in data["items"]:
+            self.assertNotIn("is_resolved", item)
+            self.assertNotIn("resolved_at", item)
 
-        third = self._insert({"name": "Lifecycle"})
-        self.assertGreater(third, second)
-        reopened = self.client.get("/api/groups").json()
-        self.assertEqual(reopened["total"], 1)
-        self.assertEqual(reopened["items"][0]["event_count"], 3)
-        self.assertFalse(reopened["items"][0]["is_resolved"])
-        self.assertIsNone(reopened["items"][0]["resolved_at"])
-
-        unresolve = self.client.delete(f"/api/events/{third}/resolve")
-        self.assertEqual(unresolve.status_code, 200)
-        self.assertEqual(
-            unresolve.json(),
-            {
-                "ok": True,
-                "webhook_id": webhook_id,
-                "summary": "Lifecycle",
-                "is_resolved": False,
-                "resolved_upto": None,
-            },
-        )
-        self.assertEqual(
-            self.client.get("/api/groups").json()["total"], 1
-        )
-        self.assertEqual(
-            self.client.get("/api/groups", params={"status": "resolved"}).json()[
-                "total"
-            ],
-            0,
-        )
-
-        missing = self.client.post("/api/events/999999/resolve")
-        self.assertEqual(missing.status_code, 404)
-
-    def test_resolution_uses_unfiltered_latest_event_under_filters(self) -> None:
-        older = self._insert(
-            {
-                "name": "FilteredGroup",
-                "network": {"action": "allowed", "source": "Old"},
-            }
-        )
-        resolved = self.client.post(f"/api/events/{older}/resolve")
-        self.assertEqual(resolved.status_code, 200)
-        self.assertEqual(resolved.json()["resolved_upto"], older)
-
-        allowed_filter = json.dumps([{"key": "action", "value": "allowed"}])
-        before = self.client.get(
-            "/api/groups",
-            params={"network_filters": allowed_filter, "status": "all"},
-        )
-        self.assertEqual(before.status_code, 200)
-        before_data = before.json()
-        self.assertEqual(len(before_data["items"]), 1)
-        self.assertTrue(before_data["items"][0]["is_resolved"])
-        self.assertEqual(
-            before_data["status_counts"], {"unresolved": 0, "resolved": 1}
-        )
-
-        newer = self._insert(
-            {
-                "name": "FilteredGroup",
-                "network": {"action": "blocked", "source": "New"},
-            }
-        )
-        self.assertGreater(newer, older)
-
-        filtered_all = self.client.get(
-            "/api/groups",
-            params={"network_filters": allowed_filter, "status": "all"},
-        )
-        self.assertEqual(filtered_all.status_code, 200)
-        all_data = filtered_all.json()
-        self.assertEqual(len(all_data["items"]), 1)
-        item = all_data["items"][0]
-        self.assertEqual(item["summary"], "FilteredGroup")
-        self.assertEqual(item["event_count"], 1)
-        self.assertEqual(item["latest_event_id"], older)
-        self.assertFalse(item["is_resolved"])
-        self.assertIsNone(item["resolved_at"])
-        self.assertEqual(
-            all_data["status_counts"], {"unresolved": 1, "resolved": 0}
-        )
-
-        filtered_unresolved = self.client.get(
-            "/api/groups", params={"network_filters": allowed_filter}
-        )
-        self.assertEqual(filtered_unresolved.status_code, 200)
-        unresolved_data = filtered_unresolved.json()
-        self.assertEqual(unresolved_data["total"], 1)
-        self.assertEqual(
-            [entry["summary"] for entry in unresolved_data["items"]],
-            ["FilteredGroup"],
-        )
-        self.assertFalse(unresolved_data["items"][0]["is_resolved"])
-        self.assertEqual(
-            unresolved_data["status_counts"], {"unresolved": 1, "resolved": 0}
-        )
-
-        filtered_resolved = self.client.get(
-            "/api/groups",
-            params={"network_filters": allowed_filter, "status": "resolved"},
-        )
-        self.assertEqual(filtered_resolved.status_code, 200)
-        self.assertEqual(filtered_resolved.json()["total"], 0)
-        self.assertEqual(
-            filtered_resolved.json()["status_counts"],
-            {"unresolved": 1, "resolved": 0},
-        )
-
-        unfiltered = self.client.get(
-            "/api/groups", params={"status": "all"}
-        ).json()
-        self.assertEqual(len(unfiltered["items"]), 1)
-        self.assertEqual(unfiltered["items"][0]["event_count"], 2)
-        self.assertFalse(unfiltered["items"][0]["is_resolved"])
+    def test_groups_query_treats_status_prefix_as_free_text(self) -> None:
+        self._insert({"name": "Alpha"})
+        response = self.client.get("/api/groups", params={"q": "status:resolved"})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["total"], 0)
+        self.assertNotIn("status", data)
 
     def test_time_ranges_and_legacy_hour_aliases(self) -> None:
         old = self._insert(

@@ -76,13 +76,12 @@ async def list_events(
 
     q is free text only: its whitespace-separated terms match summary and
     subtitle (case-insensitive, AND, never payload body, source IP, content
-    type or webhook name); token syntax such as network: or status: is not
-    parsed from q. network_filters is an optional list of structured filters:
+    type or webhook name); token syntax such as network: is not parsed from q.
+    network_filters is an optional list of structured filters:
     "key" matches events whose network field is present and non-empty;
     "key=value" performs a case-insensitive substring match on the field value
     (value is split on the first "=" and may contain "="). Supported keys are
     the canonical network fields; invalid keys or items raise ValueError.
-    status is group-level via /api/groups.
     range_days limits results to the last N days (optional).
     range_hours limits results to the last N hours (optional, takes precedence over range_days).
     webhook filters to events received by that webhook name.

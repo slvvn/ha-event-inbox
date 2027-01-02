@@ -322,17 +322,12 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS group_resolutions (
-                webhook_key INTEGER NOT NULL,
-                summary TEXT NOT NULL,
-                resolved_at TEXT NOT NULL,
-                resolved_upto INTEGER NOT NULL,
-                PRIMARY KEY (webhook_key, summary)
-            );
             CREATE INDEX IF NOT EXISTS idx_events_received_at
                 ON events(received_at DESC);
             """
         )
+        # Remove the obsolete group resolution table from existing databases.
+        conn.execute("DROP TABLE IF EXISTS group_resolutions")
         columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(events)").fetchall()
         }
@@ -896,55 +891,6 @@ def list_events(
     }
 
 
-def set_group_resolved(event_id: int, resolved: bool = True) -> dict[str, Any] | None:
-    with _db() as conn:
-        row = conn.execute(
-            "SELECT webhook_id, summary FROM events WHERE id = ?", (event_id,)
-        ).fetchone()
-        if row is None:
-            return None
-        webhook_key = int(row["webhook_id"]) if row["webhook_id"] is not None else -1
-        summary = str(row["summary"])
-        resolved_upto = None
-        if resolved:
-            latest = conn.execute(
-                """
-                SELECT MAX(id) AS latest FROM events
-                WHERE COALESCE(webhook_id, -1) = ? AND summary = ?
-                """,
-                (webhook_key, summary),
-            ).fetchone()
-            resolved_upto = int(latest["latest"])
-            conn.execute(
-                """
-                INSERT INTO group_resolutions
-                    (webhook_key, summary, resolved_at, resolved_upto)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(webhook_key, summary) DO UPDATE SET
-                    resolved_at = excluded.resolved_at,
-                    resolved_upto = excluded.resolved_upto
-                """,
-                (webhook_key, summary, now_utc(), resolved_upto),
-            )
-        else:
-            conn.execute(
-                """
-                DELETE FROM group_resolutions
-                WHERE webhook_key = ? AND summary = ?
-                """,
-                (webhook_key, summary),
-            )
-    return {
-        "webhook_id": row["webhook_id"],
-        "summary": summary,
-        "is_resolved": bool(resolved),
-        "resolved_upto": resolved_upto,
-    }
-
-
-_STATUS_VALUES = {"unresolved", "resolved", "all"}
-
-
 def list_groups(
     q: str = "",
     days: int | None = None,
@@ -952,14 +898,10 @@ def list_groups(
     page: int = 1,
     page_size: int = PAGE_SIZE,
     webhook: str | None = None,
-    status: str | None = None,
     network_filters: list[tuple[str, str | None]] | None = None,
 ) -> dict[str, Any]:
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
-    status_value = (status or "unresolved").strip().lower()
-    if status_value not in _STATUS_VALUES:
-        status_value = "unresolved"
     where_sql, params = _event_filters(
         q, days, hours, webhook, network_filters=network_filters
     )
@@ -979,50 +921,12 @@ def list_groups(
         {where_sql}
         GROUP BY COALESCE(e.webhook_id, -1), e.summary
     """
-    global_latest_sql = """
-        SELECT COALESCE(webhook_id, -1) AS webhook_key,
-               summary AS summary,
-               MAX(id) AS latest_event_id
-        FROM events
-        GROUP BY COALESCE(webhook_id, -1), summary
-    """
-    outer_from = f"""
-        FROM ({group_sql}) g
-        LEFT JOIN group_resolutions r
-          ON r.webhook_key = g.webhook_key AND r.summary = g.summary
-        LEFT JOIN ({global_latest_sql}) gl
-          ON gl.webhook_key = g.webhook_key AND gl.summary = g.summary
-    """
-    resolved_expr = (
-        "(r.resolved_upto IS NOT NULL "
-        "AND COALESCE(gl.latest_event_id, g.latest_event_id) <= r.resolved_upto)"
-    )
-    if status_value == "resolved":
-        status_where = f"WHERE {resolved_expr}"
-    elif status_value == "unresolved":
-        status_where = f"WHERE NOT ({resolved_expr})"
-    else:
-        status_where = ""
+    outer_from = f"FROM ({group_sql}) g"
 
     with _db() as conn:
-        counts_row = conn.execute(
-            f"""
-            SELECT
-                COALESCE(SUM(CASE WHEN {resolved_expr} THEN 1 ELSE 0 END), 0)
-                    AS resolved,
-                COALESCE(SUM(CASE WHEN NOT ({resolved_expr}) THEN 1 ELSE 0 END), 0)
-                    AS unresolved
-            {outer_from}
-            """,
-            params,
-        ).fetchone()
-        status_counts = {
-            "unresolved": int(counts_row["unresolved"]),
-            "resolved": int(counts_row["resolved"]),
-        }
         total = int(
             conn.execute(
-                f"SELECT COUNT(*) AS c {outer_from} {status_where}",
+                f"SELECT COUNT(*) AS c {outer_from}",
                 params,
             ).fetchone()["c"]
         )
@@ -1049,12 +953,9 @@ def list_groups(
                              OR lower(CAST(json_extract(e.body_json, '$.parameters.device') AS TEXT)) LIKE '%petkit%'
                              OR json_extract(e.body_json, '$.parameters.event_type') IS NOT NULL
                              THEN 1 ELSE 0 END
-                        ELSE 0 END AS is_petkit,
-                   CASE WHEN {resolved_expr} THEN 1 ELSE 0 END AS is_resolved,
-                   CASE WHEN {resolved_expr} THEN r.resolved_at END AS resolved_at
+                        ELSE 0 END AS is_petkit
             {outer_from}
             JOIN events e ON e.id = g.latest_event_id
-            {status_where}
             ORDER BY g.last_seen DESC, g.latest_event_id DESC
             LIMIT ? OFFSET ?
             """,
@@ -1130,8 +1031,6 @@ def list_groups(
         "total_pages": total_pages,
         "histogram_start": epoch_to_iso(start_epoch),
         "histogram_end": epoch_to_iso(end_epoch),
-        "status": status_value,
-        "status_counts": status_counts,
     }
 
 
@@ -1173,6 +1072,13 @@ def network_values(
             params,
         ).fetchall()
     return [{"value": str(row["value"]), "count": int(row["count"])} for row in rows]
+
+
+def delete_event(event_id: int) -> bool:
+    """Delete a single event by id. Returns True when a row was deleted."""
+    with _db() as conn:
+        cur = conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+        return int(cur.rowcount or 0) > 0
 
 
 def get_event(event_id: int) -> dict[str, Any] | None:
@@ -1419,27 +1325,11 @@ def get_event_group(event_id: int) -> dict[str, Any] | None:
     }
 
 
-def _prune_orphaned_group_resolutions(conn: sqlite3.Connection) -> int:
-    cur = conn.execute(
-        """
-        DELETE FROM group_resolutions
-        WHERE NOT EXISTS (
-            SELECT 1 FROM events e
-            WHERE COALESCE(e.webhook_id, -1) = group_resolutions.webhook_key
-              AND e.summary = group_resolutions.summary
-        )
-        """
-    )
-    return int(cur.rowcount or 0)
-
-
 def delete_events_older_than(days: float) -> int:
     cutoff = _utc_cutoff_iso(days=days)
     with _db() as conn:
         cur = conn.execute("DELETE FROM events WHERE received_at < ?", (cutoff,))
-        deleted = int(cur.rowcount or 0)
-        _prune_orphaned_group_resolutions(conn)
-        return deleted
+        return int(cur.rowcount or 0)
 
 
 def delete_events_between(start_epoch: float, end_epoch: float) -> int:
@@ -1450,9 +1340,7 @@ def delete_events_between(start_epoch: float, end_epoch: float) -> int:
             "DELETE FROM events WHERE received_at >= ? AND received_at <= ?",
             (start, end),
         )
-        deleted = int(cur.rowcount or 0)
-        _prune_orphaned_group_resolutions(conn)
-        return deleted
+        return int(cur.rowcount or 0)
 
 
 def cleanup_expired() -> int:
@@ -1460,9 +1348,7 @@ def cleanup_expired() -> int:
     cutoff = _utc_cutoff_iso(days=days)
     with _db() as conn:
         cur = conn.execute("DELETE FROM events WHERE received_at < ?", (cutoff,))
-        deleted = int(cur.rowcount or 0)
-        _prune_orphaned_group_resolutions(conn)
-    return deleted
+        return int(cur.rowcount or 0)
 
 
 def get_stats() -> dict[str, Any]:

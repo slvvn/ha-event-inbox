@@ -209,47 +209,12 @@ class SettingsPruneAuthTest(unittest.TestCase):
         self.assertEqual(none_old.status_code, 200)
         self.assertEqual(none_old.json()["deleted"], 0)
 
-    def _resolution_keys(self) -> set[tuple[int, str]]:
-        with db._db() as conn:
-            return {
-                (int(row["webhook_key"]), str(row["summary"]))
-                for row in conn.execute(
-                    "SELECT webhook_key, summary FROM group_resolutions"
-                ).fetchall()
-            }
-
-    def test_prune_days_removes_orphaned_group_resolutions(self) -> None:
-        webhook_key = int(self.default["id"])
-        old = self._insert("OldResolved", received_at=_iso_ago(days=10))
-        keep = self._insert("KeepResolved", received_at=_iso_ago(days=1))
-        for event_id in (old, keep):
-            response = self.client.post(f"/api/events/{event_id}/resolve")
-            self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            self._resolution_keys(),
-            {
-                (webhook_key, "OldResolved"),
-                (webhook_key, "KeepResolved"),
-            },
-        )
-
-        pruned = self.client.post("/api/events/prune/5")
-        self.assertEqual(pruned.status_code, 200)
-        self.assertEqual(pruned.json()["deleted"], 1)
-        self.assertEqual(
-            self._resolution_keys(), {(webhook_key, "KeepResolved")}
-        )
-
-    def test_prune_range_removes_orphaned_group_resolutions(self) -> None:
-        webhook_key = int(self.default["id"])
+    def test_prune_range_updates_groups_list(self) -> None:
         t1 = "2026-01-01T00:00:00.000Z"
         t2 = "2026-01-01T01:00:00.000Z"
         t3 = "2026-06-01T00:00:00.000Z"
-        removed = self._insert("RangeResolved", received_at=t1)
+        removed = self._insert("RangeGone", received_at=t1)
         keep = self._insert("RangeKept", received_at=t3)
-        for event_id in (removed, keep):
-            response = self.client.post(f"/api/events/{event_id}/resolve")
-            self.assertEqual(response.status_code, 200)
 
         def epoch(iso: str) -> float:
             return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
@@ -259,22 +224,14 @@ class SettingsPruneAuthTest(unittest.TestCase):
         )
         self.assertEqual(pruned.status_code, 200)
         self.assertEqual(pruned.json()["deleted"], 1)
-        self.assertEqual(self._resolution_keys(), {(webhook_key, "RangeKept")})
-
-    def test_retention_cleanup_removes_orphaned_group_resolutions(self) -> None:
-        webhook_key = int(self.default["id"])
-        db.set_retention_days(7)
-        old = self._insert("ExpiredResolved", received_at=_iso_ago(days=10))
-        keep = self._insert("RecentResolved", received_at=_iso_ago(days=1))
-        for event_id in (old, keep):
-            response = self.client.post(f"/api/events/{event_id}/resolve")
-            self.assertEqual(response.status_code, 200)
-
-        deleted = db.cleanup_expired()
-        self.assertEqual(deleted, 1)
+        self.assertIsNone(db.get_event(removed))
+        self.assertIsNotNone(db.get_event(keep))
+        groups = self.client.get("/api/groups", params={"range": "all"}).json()
+        self.assertEqual(groups["total"], 1)
         self.assertEqual(
-            self._resolution_keys(), {(webhook_key, "RecentResolved")}
+            [item["summary"] for item in groups["items"]], ["RangeKept"]
         )
+        self.assertEqual(groups["items"][0]["latest_event_id"], keep)
 
     def test_prune_range_validation_and_deletion_counts(self) -> None:
         t1 = "2027-01-01T00:00:00.000Z"

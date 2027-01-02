@@ -31,8 +31,6 @@ import {
 
 const RANGES = ["all", "1h", "1", "7", "30"];
 const DEFAULT_RANGE = "7";
-const STATUSES = ["unresolved", "resolved", "all"];
-const DEFAULT_STATUS = "unresolved";
 const RANGE_LABELS = {
   all: "All time",
   "1h": "Last hour",
@@ -46,18 +44,8 @@ function networkTokenKey(token) {
 }
 
 function parseSearchState(query) {
-  let status = DEFAULT_STATUS;
   const tags = [];
   let text = String(query || "");
-  text = text.replace(
-    /(?:^|\s)status:([a-z]+)(?=\s|$)/gi,
-    (match, value) => {
-      const lower = value.toLowerCase();
-      if (!STATUSES.includes(lower)) return match;
-      status = lower;
-      return " ";
-    }
-  );
   text = text.replace(
     /(?:^|\s)(network:[a-z0-9_]+(?:=(?:"[^"]*"|\S*))?)(?=\s|$)/gi,
     (match, token) => {
@@ -66,7 +54,7 @@ function parseSearchState(query) {
       return " ";
     }
   );
-  return { status, tags, text: text.replace(/\s+/g, " ").trim() };
+  return { tags, text: text.replace(/\s+/g, " ").trim() };
 }
 
 function networkFiltersFromTags(tags) {
@@ -88,35 +76,22 @@ function requestStateFromQuery(query) {
   const parsed = parseSearchState(query);
   return {
     q: parsed.text,
-    status: parsed.status,
     networkFilters: networkFiltersFromTags(parsed.tags),
   };
 }
 
-function serializeSearchState(status, tags, text) {
+function serializeSearchState(tags, text) {
   const parts = [];
-  if (status !== DEFAULT_STATUS) parts.push(`status:${status}`);
   for (const tag of tags || []) parts.push(tag);
   const free = String(text || "").trim();
   if (free) parts.push(free);
   return parts.join(" ");
 }
 
-function absorbSearchTokens(text, status, tags, allowTrailing) {
-  let nextStatus = status;
+function absorbSearchTokens(text, tags, allowTrailing) {
   let nextTags = [...(tags || [])];
   let changed = false;
   let out = String(text || "");
-  out = out.replace(
-    /(^|\s)(status:([a-z]+))(?=\s|$)/gi,
-    (match, lead, token, value) => {
-      const lower = value.toLowerCase();
-      if (!STATUSES.includes(lower)) return match;
-      nextStatus = lower;
-      changed = true;
-      return lead;
-    }
-  );
   out = out.replace(
     /(^|\s)(network:([a-z0-9_]+)(?:=(?:"([^"]*)"|(\S*))?)?)(?=\s|$)/gi,
     (match, lead, token, key, quoted, unquoted, offset, full) => {
@@ -133,24 +108,9 @@ function absorbSearchTokens(text, status, tags, allowTrailing) {
   );
   return {
     text: out.replace(/\s+/g, " ").trimStart(),
-    status: nextStatus,
     tags: nextTags,
     changed,
   };
-}
-
-function validateStatusTokens(value) {
-  const re = /(?:^|\s)status:/gi;
-  let match;
-  while ((match = re.exec(value))) {
-    const rest = value.slice(match.index + match[0].length);
-    const token = (rest.match(/^[^\s]*/) || [""])[0];
-    if (!token) return "Choose a status after status: (unresolved, resolved or all)";
-    if (!STATUSES.includes(token.toLowerCase())) {
-      return `Unknown status "${token}". Use unresolved, resolved or all`;
-    }
-  }
-  return "";
 }
 
 function validateNetworkTokens(value) {
@@ -310,13 +270,6 @@ function buildSearchAutocomplete(
         label: "webhook:",
         hint: "Filter by webhook",
         optionId: optionIdFor("filter", "webhook"),
-      },
-      {
-        kind: "filter",
-        prefix: "status:",
-        label: "status:",
-        hint: "unresolved · resolved · all",
-        optionId: optionIdFor("filter", "status"),
       },
     ];
     return { open: true, items, emptyText: "" };
@@ -650,6 +603,8 @@ function App() {
           <EventDetail
             id={selectedId()}
             onBack={(event) => handleLinkClick(event, listPath())}
+            onNavigate={(href, options) => navigate(href, options)}
+            listHref={listPath()}
             onLinkClick={handleLinkClick}
             toast={toast}
           />
@@ -707,15 +662,6 @@ function CheckIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M20 6 9 17l-5-5" />
-    </svg>
-  );
-}
-
-function UndoIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M9 14 4 9l5-5" />
-      <path d="M4 9h10a6 6 0 0 1 0 12h-3" />
     </svg>
   );
 }
@@ -984,7 +930,6 @@ function EventsView(props) {
   const [webhookState, setWebhookState] = createSignal("loading");
   const initialSearch = parseSearchState(props.query());
   const [inputValue, setInputValue] = createSignal(initialSearch.text);
-  const [statusFilter, setStatusFilter] = createSignal(initialSearch.status);
   const [networkTags, setNetworkTags] = createSignal(initialSearch.tags);
   const [suggestOpen, setSuggestOpen] = createSignal(false);
   const [suggestIndex, setSuggestIndex] = createSignal(-1);
@@ -992,14 +937,12 @@ function EventsView(props) {
   const pickerOpen = () => pickerKind() !== "";
   const [tokenError, setTokenError] = createSignal("");
   const [announcement, setAnnouncement] = createSignal("");
-  const [resolving, setResolving] = createSignal(new Set());
   const [networkValues, setNetworkValues] = createSignal({
     key: "",
     loading: false,
     error: "",
     values: [],
   });
-  const queryClient = useQueryClient();
   const [debounced, setDebounced] = createSignal({
     ...requestStateFromQuery(props.query()),
     range: props.range(),
@@ -1063,9 +1006,7 @@ function EventsView(props) {
       overrides.text !== undefined ? overrides.text : inputValue();
     const tags =
       overrides.tags !== undefined ? overrides.tags : networkTags();
-    const status =
-      overrides.status !== undefined ? overrides.status : statusFilter();
-    const q = serializeSearchState(status, tags, text);
+    const q = serializeSearchState(tags, text);
     lastSyncedQuery = q;
     props.setQuery(q);
   }
@@ -1074,7 +1015,6 @@ function EventsView(props) {
     if (q !== lastSyncedQuery) {
       lastSyncedQuery = q;
       const parsed = parseSearchState(q);
-      setStatusFilter(parsed.status);
       setNetworkTags(parsed.tags);
       setInputValue(parsed.text);
     }
@@ -1160,7 +1100,6 @@ function EventsView(props) {
       queryKey: [
         "groups",
         params.q,
-        params.status,
         JSON.stringify(params.networkFilters),
         params.range,
         params.webhook,
@@ -1169,7 +1108,6 @@ function EventsView(props) {
       queryFn: () =>
         api.groups({
           q: params.q,
-          status: params.status,
           networkFilters: params.networkFilters,
           range: params.range,
           webhook: params.webhook,
@@ -1220,8 +1158,6 @@ function EventsView(props) {
     const parts = [];
     if (query.q) parts.push(`"${query.q}"`);
     if (query.webhook) parts.push(`webhook ${query.webhook}`);
-    if (current.status === "resolved") parts.push("resolved");
-    else if (current.status === "all") parts.push("all statuses");
     parts.push(rangeLabel(query.range));
     const context = parts.join(" · ");
     setAnnouncement(
@@ -1326,17 +1262,6 @@ function EventsView(props) {
     const current = committedSearch();
     return !!(current.text || current.tags.length || props.webhook());
   };
-  const activeStatus = () => data()?.status || statusFilter();
-  const statusCounts = () =>
-    data()?.status_counts || { unresolved: 0, resolved: 0 };
-  const noUnresolvedMatches = () =>
-    activeStatus() === "unresolved" &&
-    !hasTextOrWebhook() &&
-    statusCounts().resolved > 0;
-  const noResolvedMatches = () =>
-    activeStatus() === "resolved" &&
-    !hasTextOrWebhook() &&
-    statusCounts().unresolved > 0;
 
   const emptyDescription = () => {
     const parts = [];
@@ -1387,16 +1312,6 @@ function EventsView(props) {
     focusInput();
   }
 
-  function removeStatusTag() {
-    flushNext = true;
-    setStatusFilter("all");
-    commitState({ status: "all" });
-    props.setPage(1);
-    setTokenError("");
-    closeMenus();
-    focusInput();
-  }
-
   function clearSearch() {
     flushNext = true;
     setInputValue("");
@@ -1410,9 +1325,8 @@ function EventsView(props) {
   function clearFilters() {
     flushNext = true;
     setInputValue("");
-    setStatusFilter(DEFAULT_STATUS);
     setNetworkTags([]);
-    commitState({ text: "", tags: [], status: DEFAULT_STATUS });
+    commitState({ text: "", tags: [] });
     props.setWebhook("");
     props.setRange(DEFAULT_RANGE);
     props.setPage(1);
@@ -1425,35 +1339,6 @@ function EventsView(props) {
     flushNext = true;
     props.setRange("all");
     props.setPage(1);
-  }
-
-  function setStatusQuery(value) {
-    flushNext = true;
-    setStatusFilter(value);
-    commitState({ status: value });
-    props.setPage(1);
-    setTokenError("");
-    closeMenus();
-    focusInput();
-  }
-
-  async function toggleResolved(group) {
-    const key = `${group.webhook_id ?? -1}:${group.summary}`;
-    if (resolving().has(key)) return;
-    setResolving((prev) => new Set(prev).add(key));
-    try {
-      await api.resolveEvent(group.latest_event_id, !group.is_resolved);
-      props.toast(group.is_resolved ? "Reopened" : "Resolved");
-      await queryClient.invalidateQueries({ queryKey: ["groups"] });
-    } catch (err) {
-      props.toast(err?.message || "Couldn't update status", "error");
-    } finally {
-      setResolving((prev) => {
-        const next = new Set(prev);
-        next.delete(key);
-        return next;
-      });
-    }
   }
 
   function resolveWebhookName(raw) {
@@ -1521,9 +1406,8 @@ function EventsView(props) {
     flushNext = true;
     const parsed = parseSearchState(text);
     setInputValue(parsed.text);
-    setStatusFilter(parsed.status);
     setNetworkTags(parsed.tags);
-    commitState({ text: parsed.text, tags: parsed.tags, status: parsed.status });
+    commitState({ text: parsed.text, tags: parsed.tags });
     props.setPage(1);
   }
 
@@ -1531,18 +1415,8 @@ function EventsView(props) {
     const web = applyFilterTokens(text, true);
     if (!web.ok) return false;
     if (web.changed && web.webhook) props.setWebhook(web.webhook);
-    const absorbed = absorbSearchTokens(
-      web.query,
-      statusFilter(),
-      networkTags(),
-      true
-    );
+    const absorbed = absorbSearchTokens(web.query, networkTags(), true);
     const next = absorbed.text;
-    const statusError = validateStatusTokens(next);
-    if (statusError) {
-      setTokenError(statusError);
-      return false;
-    }
     const networkError = validateNetworkTokens(next);
     if (networkError) {
       setTokenError(networkError);
@@ -1553,17 +1427,15 @@ function EventsView(props) {
       return false;
     }
     flushNext = true;
-    setStatusFilter(absorbed.status);
     setNetworkTags(absorbed.tags);
     setInputValue(next);
-    commitState({ text: next, tags: absorbed.tags, status: absorbed.status });
+    commitState({ text: next, tags: absorbed.tags });
     props.setPage(1);
     return true;
   }
 
   function resetDraftFromQuery() {
     const parsed = parseSearchState(props.query());
-    setStatusFilter(parsed.status);
     setNetworkTags(parsed.tags);
     setInputValue(parsed.text);
   }
@@ -1582,15 +1454,9 @@ function EventsView(props) {
       return;
     }
     if (web.changed && web.webhook) props.setWebhook(web.webhook);
-    const absorbed = absorbSearchTokens(
-      web.query,
-      statusFilter(),
-      networkTags(),
-      true
-    );
+    const absorbed = absorbSearchTokens(web.query, networkTags(), true);
     const text = absorbed.text;
     const error =
-      validateStatusTokens(text) ||
       validateNetworkTokens(text) ||
       (hasDanglingWebhook(text)
         ? 'Choose a webhook after "webhook:"'
@@ -1598,20 +1464,14 @@ function EventsView(props) {
     if (error) {
       resetDraftFromQuery();
     } else {
-      const nextQ = serializeSearchState(
-        absorbed.status,
-        absorbed.tags,
-        text
-      );
+      const nextQ = serializeSearchState(absorbed.tags, text);
       if (nextQ !== props.query() || web.changed) {
         flushNext = true;
-        setStatusFilter(absorbed.status);
         setNetworkTags(absorbed.tags);
         setInputValue(text);
         commitState({
           text,
           tags: absorbed.tags,
-          status: absorbed.status,
         });
         if (web.changed) props.setPage(1);
       }
@@ -1741,15 +1601,9 @@ function EventsView(props) {
     }
     let text = web.query;
     if (web.changed && web.webhook) props.setWebhook(web.webhook);
-    const absorbed = absorbSearchTokens(
-      text,
-      statusFilter(),
-      networkTags(),
-      false
-    );
+    const absorbed = absorbSearchTokens(text, networkTags(), false);
     text = absorbed.text;
     if (absorbed.changed) {
-      setStatusFilter(absorbed.status);
       setNetworkTags(absorbed.tags);
       flushNext = true;
       if (!text.trim()) setSuggestOpen(false);
@@ -1757,23 +1611,23 @@ function EventsView(props) {
     if (web.changed) flushNext = true;
     setInputValue(text);
     if (text !== raw) event.currentTarget.value = text;
-    const invalid = validateStatusTokens(text) || validateNetworkTokens(text);
+    const invalid = validateNetworkTokens(text);
     if (invalid) {
       if (absorbed.changed) {
         const fragment = currentFragment(text);
         const base = text.slice(0, text.length - fragment.length).trim();
-        commitState({ text: base, tags: absorbed.tags, status: absorbed.status });
+        commitState({ text: base, tags: absorbed.tags });
       }
       return;
     }
     if (inputAuto().open) {
       const fragment = currentFragment(text);
       const base = text.slice(0, text.length - fragment.length).trim();
-      commitState({ text: base, tags: absorbed.tags, status: absorbed.status });
+      commitState({ text: base, tags: absorbed.tags });
       props.setPage(1);
       return;
     }
-    commitState({ text, tags: absorbed.tags, status: absorbed.status });
+    commitState({ text, tags: absorbed.tags });
     props.setPage(1);
   }
 
@@ -1843,9 +1697,6 @@ function EventsView(props) {
       } else if (networkTags().length) {
         event.preventDefault();
         removeNetworkTag();
-      } else if (statusFilter() !== "all") {
-        event.preventDefault();
-        removeStatusTag();
       }
     }
   }
@@ -1905,11 +1756,7 @@ function EventsView(props) {
             placeholder={
               props.webhook()
                 ? `Search in ${props.webhook()}…`
-                : statusFilter() === "resolved"
-                  ? "Search resolved events…"
-                  : statusFilter() === "all"
-                    ? "Search all events…"
-                    : "Search unresolved events…"
+                : "Search events…"
             }
             autocomplete="off"
             autocapitalize="off"
@@ -1922,15 +1769,6 @@ function EventsView(props) {
             onFocus={onSearchFocus}
             onFocusOut={onSearchFocusOut}
           />
-          <Show when={statusFilter() !== "all"}>
-            <span
-              class="search-token filter-tag status-tag"
-              title={`Status: ${statusFilter()}`}
-            >
-              <span class="search-token-key">status:</span>
-              <span class="search-token-value">{statusFilter()}</span>
-            </span>
-          </Show>
           <For each={networkTags()}>
             {(tag) => {
               const eq = tag.indexOf("=");
@@ -2107,54 +1945,13 @@ function EventsView(props) {
             <Show
               when={items().length > 0}
               fallback={
-                noUnresolvedMatches() ? (
-                  <div class="empty">
-                    <strong>No unresolved events</strong>
-                    All {statusCounts().resolved} matching{" "}
-                    {statusCounts().resolved === 1 ? "group is" : "groups are"}{" "}
-                    resolved.
-                    <div class="empty-actions">
-                      <button
-                        class="btn sm primary"
-                        type="button"
-                        onClick={() => setStatusQuery("resolved")}
-                      >
-                        Show resolved
-                      </button>
-                    </div>
-                  </div>
-                ) : noResolvedMatches() ? (
-                  <div class="empty">
-                    <strong>No resolved events</strong>
-                    {statusCounts().unresolved} unresolved{" "}
-                    {statusCounts().unresolved === 1 ? "group" : "groups"}{" "}
-                    still open.
-                    <div class="empty-actions">
-                      <button
-                        class="btn sm primary"
-                        type="button"
-                        onClick={() => setStatusQuery("unresolved")}
-                      >
-                        Show unresolved
-                      </button>
-                    </div>
-                  </div>
-                ) : hasTextOrWebhook() ? (
+                hasTextOrWebhook() ? (
                   <div class="empty">
                     <strong>No matching events</strong>
                     <Show when={emptyDescription()}>
                       <span>No results for {emptyDescription()}</span>
                     </Show>
                     <div class="empty-actions">
-                      <Show when={activeStatus() === "unresolved" && statusCounts().resolved > 0}>
-                        <button
-                          class="btn sm"
-                          type="button"
-                          onClick={() => setStatusQuery("resolved")}
-                        >
-                          Show resolved
-                        </button>
-                      </Show>
                       <Show when={props.range() !== "all"}>
                         <button
                           class="btn sm primary"
@@ -2229,12 +2026,8 @@ function EventsView(props) {
                   const nonZeroBuckets = histogram
                     .map((count, index) => ({ count, index }))
                     .filter((bucket) => bucket.count > 0);
-                  const rowKey = `${group.webhook_id ?? -1}:${group.summary}`;
                   return (
-                    <div
-                      class="row group-row"
-                      classList={{ resolved: group.is_resolved }}
-                    >
+                    <div class="row group-row">
                       <a
                         class="row-link"
                         href={href}
@@ -2290,18 +2083,6 @@ function EventsView(props) {
                               >
                                 {group.webhook_name}
                               </button>
-                            </Show>
-                            <Show when={group.is_resolved}>
-                              <span
-                                class="resolved-tag"
-                                title={
-                                  group.resolved_at
-                                    ? `Resolved ${fmtDate(group.resolved_at)}`
-                                    : "Resolved"
-                                }
-                              >
-                                Resolved
-                              </span>
                             </Show>
                           </div>
                           <div class="row-sub">{group.subtitle || ""}</div>
@@ -2383,40 +2164,6 @@ function EventsView(props) {
                       </div>
                       <div class="row-time" title={fmtDate(group.last_seen)}>
                         {relTime(group.last_seen)}
-                      </div>
-                      <div class="group-resolve-cell">
-                        <button
-                          type="button"
-                          class="resolve-btn"
-                          classList={{ resolved: group.is_resolved }}
-                          disabled={resolving().has(rowKey)}
-                          title={
-                            group.is_resolved
-                              ? "Move back to unresolved"
-                              : "Mark this group as resolved"
-                          }
-                          aria-label={
-                            group.is_resolved
-                              ? `Unresolve ${group.summary}`
-                              : `Resolve ${group.summary}`
-                          }
-                          onClick={(event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            toggleResolved(group);
-                          }}
-                        >
-                          <Show
-                            when={group.is_resolved}
-                            fallback={
-                              <>
-                                <CheckIcon /> Resolve
-                              </>
-                            }
-                          >
-                            <UndoIcon /> Unresolve
-                          </Show>
-                        </button>
                       </div>
                     </div>
                   );
@@ -2513,6 +2260,8 @@ function DistributionValues(props) {
 function EventDetail(props) {
   const [raw, setRaw] = createSignal(false);
   const [payloadOpen, setPayloadOpen] = createSignal(false);
+  const [deleting, setDeleting] = createSignal(false);
+  const queryClient = useQueryClient();
 
   const eventQuery = createQuery(() => ({
     queryKey: ["event", props.id],
@@ -2615,6 +2364,31 @@ function EventDetail(props) {
   const lastSeenInGroup = () => groupData()?.last_seen || "";
   const firstSeenInGroup = () => groupData()?.first_seen || "";
 
+  async function deleteEvent() {
+    const event = ev();
+    if (!event || deleting()) return;
+    if (!confirm(`Delete event #${event.id}? This cannot be undone.`)) return;
+    const nextId = olderEventId() ?? newerEventId() ?? null;
+    setDeleting(true);
+    try {
+      await api.deleteEvent(event.id);
+      props.toast("Event deleted");
+      queryClient.removeQueries({ queryKey: ["event", event.id] });
+      queryClient.removeQueries({ queryKey: ["event-group", event.id] });
+      queryClient.invalidateQueries({ queryKey: ["groups"] });
+      queryClient.invalidateQueries({
+        queryKey: ["event-group"],
+        refetchType: "none",
+      });
+      if (nextId != null) props.onNavigate(`events/${nextId}`);
+      else props.onNavigate(props.listHref);
+    } catch (err) {
+      props.toast(err?.message || "Couldn't delete event", "error");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   function copyPayload() {
     const event = ev();
     if (!event) return;
@@ -2635,56 +2409,69 @@ function EventDetail(props) {
         <button class="btn sm" type="button" onClick={props.onBack}>
           <ChevronLeftIcon /> Events
         </button>
-        <Show
-          when={
-            ev() &&
-            !groupLoading() &&
-            !groupError() &&
-            groupTotal() > 1 &&
-            !!groupData()
-          }
-        >
-          <div class="occurrence-nav">
-            <Show
-              when={olderEventId()}
-              fallback={
-                <span class="btn sm disabled">
+        <div class="detail-nav-actions">
+          <Show
+            when={
+              ev() &&
+              !groupLoading() &&
+              !groupError() &&
+              groupTotal() > 1 &&
+              !!groupData()
+            }
+          >
+            <div class="occurrence-nav">
+              <Show
+                when={olderEventId()}
+                fallback={
+                  <span class="btn sm disabled">
+                    <ChevronLeftIcon /> Previous
+                  </span>
+                }
+              >
+                <a
+                  class="btn sm"
+                  href={`events/${olderEventId()}`}
+                  title="Older occurrence"
+                  onClick={(event) =>
+                    props.onLinkClick(event, `events/${olderEventId()}`)
+                  }
+                >
                   <ChevronLeftIcon /> Previous
-                </span>
-              }
-            >
-              <a
-                class="btn sm"
-                href={`events/${olderEventId()}`}
-                title="Older occurrence"
-                onClick={(event) =>
-                  props.onLinkClick(event, `events/${olderEventId()}`)
+                </a>
+              </Show>
+              <Show
+                when={newerEventId()}
+                fallback={
+                  <span class="btn sm disabled">
+                    Next <ChevronRightIcon />
+                  </span>
                 }
               >
-                <ChevronLeftIcon /> Previous
-              </a>
-            </Show>
-            <Show
-              when={newerEventId()}
-              fallback={
-                <span class="btn sm disabled">
+                <a
+                  class="btn sm"
+                  href={`events/${newerEventId()}`}
+                  title="Newer occurrence"
+                  onClick={(event) =>
+                    props.onLinkClick(event, `events/${newerEventId()}`)
+                  }
+                >
                   Next <ChevronRightIcon />
-                </span>
-              }
+                </a>
+              </Show>
+            </div>
+          </Show>
+          <Show when={ev()}>
+            <button
+              type="button"
+              class="btn sm danger"
+              disabled={deleting()}
+              aria-label={`Delete event #${ev().id}`}
+              onClick={deleteEvent}
             >
-              <a
-                class="btn sm"
-                href={`events/${newerEventId()}`}
-                title="Newer occurrence"
-                onClick={(event) =>
-                  props.onLinkClick(event, `events/${newerEventId()}`)
-                }
-              >
-                Next <ChevronRightIcon />
-              </a>
-            </Show>
-          </div>
-        </Show>
+              <TrashIcon /> {deleting() ? "Deleting…" : "Delete"}
+            </button>
+          </Show>
+        </div>
       </div>
 
       <Show

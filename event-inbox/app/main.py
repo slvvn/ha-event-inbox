@@ -126,16 +126,10 @@ def api_groups(
     q: str = "",
     range: str | None = None,
     webhook: str | None = None,
-    status: str | None = None,
     network_filters: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> dict[str, Any]:
-    status_value = (status or "unresolved").strip().lower()
-    if status_value not in ("unresolved", "resolved", "all"):
-        raise HTTPException(
-            status_code=400, detail="status must be unresolved, resolved or all"
-        )
     days, hours = _parse_range(range)
     filters = _network_filters_param(network_filters)
     return db.list_groups(
@@ -143,7 +137,6 @@ def api_groups(
         days=days,
         hours=hours,
         webhook=webhook,
-        status=status_value,
         network_filters=filters,
         page=max(1, page),
         page_size=max(1, min(100, page_size)),
@@ -166,22 +159,6 @@ def api_network_values(
         "key": key.strip().lower(),
         "values": db.network_values(key, days=days, hours=hours, webhook=webhook),
     }
-
-
-@ui_app.post("/api/events/{event_id}/resolve")
-def api_resolve_event_group(event_id: int) -> dict[str, Any]:
-    result = db.set_group_resolved(event_id, True)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    return {"ok": True, **result}
-
-
-@ui_app.delete("/api/events/{event_id}/resolve")
-def api_unresolve_event_group(event_id: int) -> dict[str, Any]:
-    result = db.set_group_resolved(event_id, False)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    return {"ok": True, **result}
 
 
 @ui_app.post("/api/events/prune/{older_than_days}")
@@ -221,6 +198,13 @@ def api_event(event_id: int) -> dict[str, Any]:
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
     return event
+
+
+@ui_app.delete("/api/events/{event_id}")
+def api_delete_event(event_id: int) -> dict[str, Any]:
+    if not db.delete_event(event_id):
+        raise HTTPException(status_code=404, detail="Event not found")
+    return {"ok": True, "deleted_id": event_id}
 
 
 @ui_app.get("/api/events/{event_id}/group")

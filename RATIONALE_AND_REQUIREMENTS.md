@@ -17,9 +17,8 @@ The system shall:
 - Accept any content type up to 64 KiB with no user-supplied schema.
 - Support multiple named webhook endpoints, each with its own secret URL token.
 - Group repeated events into stable, readable event groups while keeping every individual occurrence.
-- Let the user search and filter groups by free text, time range, webhook, status, and structured network fields.
+- Let the user search and filter groups by free text, time range, webhook, and structured network fields.
 - Render best-effort structured views for UniFi-style network events and PetKit T4/local-add-on events, while preserving generic JSON/text payloads.
-- Support resolving and reopening event groups so the default view focuses on unresolved activity.
 - Expose read and management capabilities through an authenticated local MCP server.
 - Run entirely locally inside Home Assistant, with the UI available through Home Assistant ingress and no LAN exposure required for the UI/API port.
 
@@ -48,10 +47,9 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 - Generic webhook intake, named webhook endpoints, URL token rotation, and deactivation/deletion.
 - Local event storage with configurable retention.
 - Event grouping by webhook identity and derived summary.
-- Free-text, status, webhook, network-field, and time-range filtering.
+- Free-text, webhook, network-field, and time-range filtering.
 - Structured recognition and display of UniFi-style network payloads and PetKit T4/local-add-on events.
-- Group resolution/unresolution and default unresolved filtering.
-- Event detail view with metadata, structured cards, payload table/raw views, occurrence navigation, and network value distribution.
+- Event detail view with metadata, structured cards, payload table/raw views, occurrence navigation, single-event deletion, and network value distribution.
 - Home Assistant sidebar panel/ingress UI with automatic light/dark theme following Home Assistant or system preference.
 - MCP tools for listing/searching events, reading an event, and managing webhooks.
 - A verification test suite for backend behavior and invariants.
@@ -61,7 +59,7 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 - User accounts, RBAC, or app-local login for the UI/API listener; Home Assistant ingress provides UI access control.
 - Cloud hosting, cloud forwarding, external alerting, email/push notifications, or incident escalation.
 - Arbitrary payload transformation rules or user-defined schemas.
-- Editing or deleting individual events through the UI.
+- Editing event payloads or bulk-deleting events through the UI.
 - Per-webhook retention policies or storage quotas.
 - Forwarding MCP/webhook credentials to third parties.
 - Creating or modifying Home Assistant automations on behalf of the user.
@@ -141,8 +139,6 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 
 **`settings`** shall be a key/value table for persisted settings and one-shot migration markers.
 
-**`group_resolutions`** shall store `(webhook_key, summary)` primary key, `resolved_at`, and `resolved_upto` (the highest event id covered by resolution). `webhook_key = -1` represents legacy events with no webhook attribution (`webhook_id IS NULL`); deleted webhooks keep their id as the group key.
-
 Indexes shall exist on `events(received_at DESC)`, `events(webhook_id, summary)` for grouped lookup, and `events(webhook_id)` for event webhook ownership. Missing indexes shall be created idempotently on startup for both new and existing databases.
 
 ### 3.2 Storage invariants
@@ -159,9 +155,9 @@ Indexes shall exist on `events(received_at DESC)`, `events(webhook_id, summary)`
   - Before rewriting a pre-existing row's `body_text`/`body_json`, the pre-rewrite body text shall be captured in `body_original` when that column is empty.
   - Rows in databases that already passed a migration shall not have historical data fabricated.
   - Missing `network` objects shall be backfilled from `parameters` for legacy rows without overwriting existing values.
-- Existing databases shall gain missing schema columns, including `webhooks.deleted_at`, through idempotent `ALTER TABLE` upgrades on startup, and shall drop obsolete schema elements such as a legacy `events.group_key` column and its index without altering stored event rows.
+- Existing databases shall gain missing schema columns, including `webhooks.deleted_at`, through idempotent `ALTER TABLE` upgrades on startup, and shall drop obsolete schema elements such as a legacy `events.group_key` column and its index and a legacy `group_resolutions` table without altering stored event rows.
 - Deleting a webhook shall only set `webhooks.deleted_at`; events shall retain their `webhook_id`, and event/group queries shall continue to resolve the deleted webhook's name for display and attribution.
-- Deleting events (retention cleanup, pruning by age, or range pruning) shall also delete `group_resolutions` rows whose `(webhook_key, summary)` group has no remaining events; resolutions for groups that still have events shall be preserved.
+- Deleting a single event by id shall remove only that event row; group membership, history aggregates, and event counts shall be derived from the remaining events, and deleting the last event in a group shall remove the group from group listings. Retention cleanup, pruning, and single-event deletion shall leave no orphaned group records.
 
 ---
 
@@ -186,7 +182,7 @@ Indexes shall exist on `events(received_at DESC)`, `events(webhook_id, summary)`
 - Creating a webhook requires a trimmed non-empty name of 1–80 characters and generates a random token (`secrets.token_urlsafe(32)` or equivalent ≥32 URL-safe characters). Names may repeat and may be reused after deletion; each webhook is identified by `id`.
 - Webhook list items shall include `id`, `name`, `token`, `created_at`, `event_count`, and `last_received_at` (null if none) and shall include only active webhooks.
 - Rotating a webhook token shall replace the token immediately so the old URL stops working; rotating a missing or deleted id returns not found. Rotation and deletion apply immediately to intake, including requests already in flight: a request whose token is rotated or deleted before its atomic validation-and-insert transaction commits shall be rejected with HTTP `404` and never stored.
-- Deleting a webhook shall atomically verify that the target is an active webhook, enforce that at least one active webhook remains, mark it deleted by setting `deleted_at` to the current UTC timestamp, and keep existing events attributed to its `webhook_id` in one SQLite write transaction. Deleted webhooks retain their row and name for event/group display, immediately stop accepting intake, and are excluded from active lists, counts, and token rotation. Statuses map to:
+- Deleting a webhook shall atomically verify that the target is an active webhook, enforce that at least one active webhook remains, mark it deleted by setting `deleted_at` to the current UTC timestamp, and keep existing events attributed to its `webhook_id` in one SQLite write transaction. Deleted webhooks retain their row and name for event/group display, immediately stop accepting intake, and are excluded from active lists, counts, and token rotation. Outcomes map to:
   - missing or already deleted → HTTP `404` `"Webhook not found"` / MCP `ValueError("Webhook <id> not found")`
   - last active webhook → HTTP `400` `"Keep at least one webhook"` / MCP `ValueError("Keep at least one webhook")`
   - success → HTTP `{"ok": true}` / MCP `{"ok": true, "deleted_id": <id>}`
@@ -321,30 +317,22 @@ Event list rows shall classify groups by latest matching event in this priority:
 
 ---
 
-## 6. Search, Filtering, Grouping, and Resolution
+## 6. Search, Filtering, and Grouping
 
 ### 6.1 Grouping
 
 - Events shall be grouped by the pair `(webhook_key, summary)` where `webhook_key` is the event's `webhook_id` or `-1` for legacy events with no webhook attribution. Deleted webhooks retain their id, so their groups, names, and history remain intact and distinct from other webhooks that share a name.
-- A group's displayed counts, first/last seen, latest matching event, type classification, and trend histogram shall be computed over the events matching the active query, filters, and time range; resolution status shall always be evaluated against the group's unfiltered latest event id.
+- A group's displayed counts, first/last seen, latest matching event, type classification, and trend histogram shall be computed over the events matching the active query, filters, and time range.
 - Groups shall be ordered by latest matching event time descending, then latest event id descending.
 - Each group shall include a 24-bucket histogram over the active time range (or from the earliest matching event, clamped to at least a one-hour window when range is All time).
-- Group status resolution:
-  - Resolving an event's group shall store `resolved_upto` = highest event id in that group (unfiltered) and `resolved_at`.
-  - A group is resolved when the unfiltered latest event id of the group `(webhook_key, summary)` is `<= resolved_upto`, regardless of active search, network, webhook, or time-range filters; a matching filter shall never make a group with a newer occurrence appear resolved in status, status counts, or status filtering.
-  - A newer event in the group (id above `resolved_upto`) reopens the group automatically, even when that event does not match the active filters.
-  - Unresolving deletes the resolution record.
-  - Default status filter is `unresolved`; `resolved` shows only resolved groups; `all` shows both.
-  - Responses include `status` and `status_counts: {unresolved, resolved}` over all groups matching non-status filters.
 
 ### 6.2 Search and filtering
 
-Free-text search and structured filters shall be separate backend inputs. The backend (`GET /api/events`, `GET /api/groups`, and MCP `list_events`) shall treat `q` as free text only and shall not parse `status:`, `network:`, or any other filter token syntax from it. Token syntax is UI input sugar parsed only by the frontend (§6.3).
+Free-text search and structured filters shall be separate backend inputs. The backend (`GET /api/events`, `GET /api/groups`, and MCP `list_events`) shall treat `q` as free text only and shall not parse `network:` or any other filter token syntax from it. Token syntax is UI input sugar parsed only by the frontend (§6.3).
 
 - Free text `q`: whitespace-separated terms; each term must match (AND, case-insensitive substring, SQL LIKE with `%`/`_` escaped) either `summary` or `subtitle`. Free text shall not search payload body, source IP, content type, or webhook name.
 - Structured network filters: `GET /api/events` and `GET /api/groups` accept an optional `network_filters` query parameter whose value is a JSON array of objects `{"key": "<canonical network key>", "value": <string|null>}`. An omitted, `null`, or empty `value` means existence. Each key shall be one of the 19 predefined keys from §5.2 (compared case-insensitively and normalized to lowercase). `value: null` matches events whose `body_json.network.<key>` is present and non-empty; a non-empty string performs a case-insensitive substring match of the stringified network field value. Multiple filters combine with AND. Invalid JSON, unknown keys, or invalid item shapes return HTTP `400`.
 - MCP `list_events` accepts an optional `network_filters` list of strings where each item is `"key"` (existence) or `"key=value"` (split on the first `=`, so values may contain `=`; an empty value means existence). Keys are validated against the canonical §5.2 table; invalid keys or items raise `ValueError`.
-- Group status filter: `GET /api/groups` accepts `status=unresolved|resolved|all` (default `unresolved`); invalid values return HTTP `400`. Status is never parsed from `q`.
 - Webhook filtering is a separate exact case-insensitive name match; `summary` filtering is an exact match for internal group loading. Event-level listing also supports exact `webhook_id` filtering: a positive id selects events attributed to that webhook (including a deleted webhook), `-1` selects legacy events with no webhook (`webhook_id IS NULL`), and omission applies no webhook-id filter.
 
 Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates legacy aliases `hour`/`1hour` for one hour. Range filters on `received_at >= cutoff`.
@@ -352,28 +340,26 @@ Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates leg
 ### 6.3 UI search interaction
 
 - The search bar shall contain filter tags/pills plus a free-text input:
-- The UI shall be the sole parser of typed filter tokens. It shall derive API request state from the parsed query: free-text `q` (without tags), structured `network_filters` as `{key, value|null}` objects from network tags, and `status` for group queries. The URL `q` parameter may continue to serialize status/network tags plus free text.
-  - `status:<value>` tag unless status is `all`; default `unresolved` visible as a tag.
+- The UI shall be the sole parser of typed filter tokens. It shall derive API request state from the parsed query: free-text `q` (without tags) and structured `network_filters` as `{key, value|null}` objects from network tags. The URL `q` parameter may serialize network tags plus free text.
   - One removable tag per network key, rendered as key/value.
   - Webhook filter tag with deterministic identity color and webhook name; clicking opens the webhook picker.
 - Structured tokens typed in the input shall auto-convert to tags:
   - `network:key="quoted"` converts when the closing quote is typed.
   - `network:key=value` / `network:key` convert on space, Enter, blur, or value suggestion selection.
-  - Valid `status:<value>` converts immediately when complete.
   - `webhook:<name>` converts using webhook-name resolution (exact or unique prefix).
 - Duplicate network keys replace the prior tag for that key.
-- Backspace on an empty input removes the rightmost filter: webhook tag, then last network tag, then status tag (which sets status to `all`). No individual × remove buttons on status/network tags.
+- Backspace on an empty input removes the rightmost filter: webhook tag, then last network tag. No individual × remove buttons on network tags.
 - Invalid/dangling tokens show inline errors and do not become literal searches; invalid drafts revert on blur/leave.
-- Empty-focus menu shall show only the available filter prefixes (`network:`, `webhook:`, `status:`). No recent searches, no webhook value list, no `All webhooks` pseudo-entry, and no group headings shall be shown there.
+- Empty-focus menu shall show only the available filter prefixes (`network:`, `webhook:`). No recent searches, no webhook value list, no `All webhooks` pseudo-entry, and no group headings shall be shown there.
 - Typing `webhook:` autocompletes configured webhooks, ranked exact → prefix → substring then event count; only real webhooks are listed. Typing `network:` lists the field keys from `GET /api/network/fields` (prefix/substring ranking), selecting a key inserts `network:<key>=`.
 - Typing `network:<key>=` fetches distinct values from `/api/network/values` for the active range/webhook, filtered by partial typed value (prefix prioritized then frequency), showing event counts and quoting values containing spaces on selection; selection adds the tag directly.
 - Keyboard: ArrowUp/Down moves active suggestion only on user action; Enter commits active option or free text; Tab accepts active option; Escape closes menus/clears text/removes webhook in order; search input is a combobox with listbox options, stable option IDs, `aria-controls` only when open, `aria-activedescendant` only when active.
-- Empty states shall distinguish: contextual “No matching events” with clear options; “No unresolved events”/“No resolved events” with switch button when only opposite status exists; “No events in <range>” with Search all time; “No events yet” only with All time and no filters.
+- Empty states shall distinguish: contextual “No matching events” with clear options; “No events in <range>” with Search all time; “No events yet” only with All time and no filters.
 - Search state shall sync to the URL (`q`, `range`, `webhook`, `page`) using replaceState. The search bar shall not include a Reset button; the inline clear-text control clears only the input text while retaining active filter tags. Empty states may offer Clear filters to restore defaults.
 
 ### 6.4 API list shapes
 
-- `/api/groups` returns `items`, `total`, `page`, `page_size`, `total_pages`, `histogram_start`, `histogram_end`, `status`, `status_counts`; each group item includes summary, webhook id/name, event_count, first_seen, last_seen, latest_event_id, latest subtitle/content_type/source_ip, `is_network`, `is_petkit`, `is_resolved`, `resolved_at`, and 24-element histogram.
+- `/api/groups` returns `items`, `total`, `page`, `page_size`, `total_pages`, `histogram_start`, `histogram_end`; each group item includes summary, webhook id/name, event_count, first_seen, last_seen, latest_event_id, latest subtitle/content_type/source_ip, `is_network`, `is_petkit`, and 24-element histogram.
 - `/api/events` returns `items`, `total`, `page`, `page_size`, `total_pages`; items include event metadata plus `webhook_name`, optional `is_json`/`body_json` when `include_body=1`. Pagination is 1-based; page size is clamped 1–100. Event detail group history is aggregated server-side via `GET /api/events/<id>/group` using the event's exact `webhook_id` (or `-1` when null) plus exact `summary`, not by webhook name; the response contains only aggregate metadata, neighbor ids, histogram buckets, and network value counts, never event lists or payload bodies.
 
 ---
@@ -387,13 +373,12 @@ All UI/API endpoints shall be served on the UI listener and require Home Assista
 | GET | `/` and SPA routes (`/events/<id>`, `/settings`, etc.) | Serve the SPA with base href from `X-Ingress-Path`; API/assets paths are never SPA fallbacks. Unknown `/api/...` and `/assets/...` return 404. |
 | GET | `/healthz` | `{"ok": true}` (also on intake listener). |
 | GET | `/api/events` | Params `q` (free text only; no token parsing), `range`, `webhook`, `webhook_id` (positive id, `-1` = events with null `webhook_id`, omitted = all), `summary`, `network_filters` (JSON array of `{"key": str, "value": str|null}`; invalid JSON/key/shape returns 400), `page`, `page_size`, `include_body`; see §6.2 and §6.4. |
-| GET | `/api/groups` | Params `q` (free text only; no token parsing), `range`, `webhook`, `status` (default unresolved; validates `unresolved|resolved|all`), `network_filters` (same JSON shape as `/api/events`; invalid returns 400), `page`, `page_size`; see §6.2 and §6.4. |
+| GET | `/api/groups` | Params `q` (free text only; no token parsing), `range`, `webhook`, `network_filters` (same JSON shape as `/api/events`; invalid returns 400), `page`, `page_size`; see §6.2 and §6.4. |
 | GET | `/api/network/fields` | Returns `{"fields":[{"key": <key>, "label": <label>}, ...]}` for the 19 predefined network fields in canonical §5.2 order. |
 | GET | `/api/network/values` | Params `key`, `range`, `webhook`; returns `{key, values:[{value,count}]}` for valid network keys, sorted count desc then value, capped at 50. |
 | GET | `/api/events/<id>` | Full event metadata plus `body_json`, `body_text`, `webhook_name`; 404 if missing. |
+| DELETE | `/api/events/<id>` | Delete only the event with that id; 404 if missing; returns `{ok: true, deleted_id: <id>}`. |
 | GET | `/api/events/<id>/group` | Server-side aggregate history for the event's full unfiltered group `(webhook_id or -1, summary)`; 404 if the event is missing. Returns `webhook_id`, `summary`, `total`, `first_seen`, `last_seen`, `older_event_id`/`newer_event_id` (nullable immediate neighbor ids in `received_at DESC, id DESC` list order), `histogram` as `{start, end, buckets: [{start, end, count}]}` (24 equal all-time buckets in epoch milliseconds), and `distribution` as `[{key: <display label>, total, values: [{value, count}]}]` for network keys present on the current event, with values sorted count descending then value ascending. Excludes event lists and payload bodies. |
-| POST | `/api/events/<id>/resolve` | Resolve the event's group; 404 if event missing; returns `{ok, webhook_id, summary, is_resolved, resolved_upto}`. |
-| DELETE | `/api/events/<id>/resolve` | Unresolve the event's group; same shape with `is_resolved:false`. |
 | POST | `/api/events/prune/<older_than_days>` | Delete events older than N days (`0..36500`); returns `{ok, deleted, older_than_days}`; 400 if out of range. |
 | POST | `/api/events/prune-range/<start_epoch>/<end_epoch>` | Delete events in `[start,end]` epoch range; 400 if end <= start; returns `{ok, deleted, start, end}`. |
 | GET | `/api/settings` | Returns `retention_days`, `webhooks`, `webhook_host`, `webhook_port`, `mcp_port`, `mcp_token`, `version`, `stats`. |
@@ -421,7 +406,7 @@ Authentication:
 
 Tools:
 
-- `list_events(q="", network_filters=None, range_days=None, range_hours=None, webhook=None, page=1, page_size=50)` — newest first, 1-based page, page_size clamped 1–100, range_hours takes precedence, webhook exact name filter; `q` is free text searching summary and subtitle only per §6.2 (no token parsing); `network_filters` is an optional list of `"key"` (existence) or `"key=value"` (split once, value may contain `=`) strings validated against canonical network keys, with invalid items raising `ValueError`; status filtering is group-level via `/api/groups`.
+- `list_events(q="", network_filters=None, range_days=None, range_hours=None, webhook=None, page=1, page_size=50)` — newest first, 1-based page, page_size clamped 1–100, range_hours takes precedence, webhook exact name filter; `q` is free text searching summary and subtitle only per §6.2 (no token parsing); `network_filters` is an optional list of `"key"` (existence) or `"key=value"` (split once, value may contain `=`) strings validated against canonical network keys, with invalid items raising `ValueError`.
 - `get_event(event_id)` — returns full event or raises `ValueError("Event <id> not found")`.
 - `list_webhooks()` — returns `{webhooks: [...]}`.
 - `create_webhook(name)` — trims; raises for empty or >80 chars.
@@ -439,29 +424,27 @@ Tools:
 - Routes: events list (`./` with query params), event detail (`events/<id>`), settings (`settings`); navigation updates history/back button correctly.
 - Layout max width 1400px; flat cards with subtle borders; compact, fast, Home Assistant palette.
 - Light/dark theme follows the parent Home Assistant theme when embedded. The app runtime shall be the sole parent theme detector (color-scheme/computed background luminance and design-token probing), observing parent theme mutations and falling back to `prefers-color-scheme`; an inline pre-paint script shall only set the initial `data-theme` attribute from `prefers-color-scheme` to avoid a flash before the runtime detector runs and shall not duplicate parent-theme probing. No in-app theme switch.
-- Accessibility: semantic headings/labels, visible focus styles, `aria-live` result announcements, combobox/listbox/search semantics, status/alert roles for errors, reduced-motion support, forced-colors focus outlines, touch targets ≥44px on coarse pointers, 16px search input on coarse pointers to avoid iOS zoom.
+- Accessibility: semantic headings/labels, visible focus styles, `aria-live` result announcements, combobox/listbox/search semantics, live-region and alert roles for errors, reduced-motion support, forced-colors focus outlines, touch targets ≥44px on coarse pointers, 16px search input on coarse pointers to avoid iOS zoom.
 - Mobile layout shall reflow without horizontal overflow at ~390px, wrapping search tags/input and restructuring row columns.
 - Data fetching uses TanStack Solid Query with 30s stale time, refetch on focus (window focus + visibility change) and reconnect, retry disabled; busy indicator after ~180ms when refetching with existing data; errors surfaced via toast and retry controls where available.
 
 ### 9.2 Events list view
 
-- Header “Events”; toolbar with search bar and time range select (All time, Last hour, Last 24 hours, Last 7 days, Last 30 days; default Last 7 days). The search bar parses typed tokens client-side into tags and requests the API with free-text `q`, structured `network_filters`, and group `status` per §6.2–§6.3. No Refresh button; Retry appears only on load errors.
+- Header “Events”; toolbar with search bar and time range select (All time, Last hour, Last 24 hours, Last 7 days, Last 30 days; default Last 7 days). The search bar parses typed tokens client-side into tags and requests the API with free-text `q` and structured `network_filters` per §6.2–§6.3. No Refresh button; Retry appears only on load errors.
 - Group rows show:
   - type icon/badge (§5.4),
-  - summary, webhook tag (click toggles webhook filter; deterministic color by name/id; pressed state), resolved tag when resolved,
+  - summary, webhook tag (click toggles webhook filter; deterministic color by name/id; pressed state),
   - subtitle (single line, ellipsis, title tooltip),
   - 24-bucket trend mini-bars with expandable/popover legend showing occurrence buckets and counts,
   - event count badge,
-  - relative last-seen time with full timestamp tooltip,
-  - Resolve / Unresolve action button (above row link; disabled while pending; updates toast and refetches).
+  - relative last-seen time with full timestamp tooltip.
 - Clicking a row navigates to its latest event detail; list preserves scroll position when returning.
 - Panels show table header, loading skeleton, error state with Retry, contextual empty states (§6.3), footer showing `Showing N of M groups` and updating indicator, pagination controls when needed.
-- Resolved rows visually muted and marked **Resolved**; resolved count logic follows §6.1.
 - List updates via server refetch and shows network/JSON/text/PetKit type icons as specified.
 
 ### 9.3 Event detail view
 
-- Top navigation: back to Events, Previous/Next occurrence controls when the event's group has multiple occurrences (ordered oldest→newest; disabled at ends). Group history is fetched from the server-side aggregate endpoint `GET /api/events/<id>/group` by the event's stable `webhook_id` (or `-1` when null) plus exact `summary`, so duplicate webhook names do not mix groups and deleted webhooks still resolve their history. The UI shall not page through or download every sibling event payload to compute group history. Previous/Next links use the returned `older_event_id`/`newer_event_id`; group `total`, `first_seen`/`last_seen`, histogram, and network distribution come from the aggregate response.
+- Top navigation: back to Events, Previous/Next occurrence controls when the event's group has multiple occurrences (ordered oldest→newest; disabled at ends), and a danger-styled Delete action for the currently viewed event. Delete requires confirmation (`Delete event #N? This cannot be undone.`), is disabled while the request is pending, and on success shows an `Event deleted` toast, invalidates/removes the affected group and event caches, and navigates to the group's `older_event_id` when present, else `newer_event_id`, else back to the Events list. On failure it shows an error toast and remains on the detail page; the action must not trigger row navigation. Delete removes only the single event occurrence and never other events in the group. Group history is fetched from the server-side aggregate endpoint `GET /api/events/<id>/group` by the event's stable `webhook_id` (or `-1` when null) plus exact `summary`, so duplicate webhook names do not mix groups and deleted webhooks still resolve their history. The UI shall not page through or download every sibling event payload to compute group history. Previous/Next links use the returned `older_event_id`/`newer_event_id`; group `total`, `first_seen`/`last_seen`, histogram, and network distribution come from the aggregate response.
 - Group history error state: while group history loads, the occurrence navigation, sparkline, First/Last seen rows, and distribution card remain hidden or in their loading state. If the group history request fails, the view shall show a visible group-history error banner/card with a Retry button that refetches the aggregate while keeping the current event detail usable; it shall not fabricate a single-event total, first/last seen values, or navigation links.
 - Heading: full summary; below it the event message (when present); meta line with webhook swatch/name, Event #id, content type, formatted received timestamp.
 - Heading right: occurrence sparkline for multi-event groups — last up to 10 non-empty buckets from the returned 24-bucket all-time histogram, equal-width bars with 2px gap, 48px high, intensity proportional to count, current bucket marker/clamped, accessible description.
@@ -504,10 +487,9 @@ Tools:
 - MCP auth shall fail closed and use constant-time token comparison; MCP token creation and rotation shall be serialized and write owner-only files atomically using a unique temporary file in the same directory and replace, so concurrent requests cannot race on a shared temporary path and each returned token is the one persisted.
 - Event payload rendering shall escape untrusted HTML in JSON highlighting and text; no `eval`/raw HTML injection of payload content.
 - Migrations shall never fabricate `body_original`, never overwrite non-null `body_original`, and remain idempotent across restarts.
-- Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server. Event deletion via retention cleanup or pruning shall remove orphaned group resolutions for groups with no remaining events while preserving unrelated resolutions.
+- Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server. Event deletion via retention cleanup, pruning, or the single-event delete endpoint shall not leave orphaned group records; group data is derived from remaining events.
 - Graceful shutdown shall stop all three HTTP servers and the retention worker on SIGTERM/SIGINT.
-- Group resolution is keyed by stable `(webhook_id or -1, summary)` and per group, not per event; status is evaluated against the group's unfiltered latest event id so active filters cannot mask a newer occurrence, and new occurrences automatically reopen resolved groups.
-- Event group history aggregates shall be computed server-side with SQL aggregation over the group's events (unfiltered by search/status/time range); responses shall contain aggregates only, never event lists or payload bodies, and event detail loading shall not fetch unbounded sibling payload pages.
+- Event group history aggregates shall be computed server-side with SQL aggregation over the group's events (unfiltered by search/time range); responses shall contain aggregates only, never event lists or payload bodies, and event detail loading shall not fetch unbounded sibling payload pages.
 
 ---
 
@@ -519,9 +501,10 @@ The repository shall include a runnable stdlib test suite covering at minimum:
 - Intake validation and defaults: unknown token returns `404`, empty body returns `400`, bodies over 65,536 bytes return `413` without storage, exactly 65,536 bytes are accepted with `202` and the `{"ok": true, "event_id": <id>}` response shape, content type defaults to `application/octet-stream`, `source_ip` ignores `X-Forwarded-For` by default using the socket peer, and `source_ip` uses the first `X-Forwarded-For` entry when `TRUST_FORWARDED_FOR` is truthy. Also valid JSON/text event storage; atomic intake token validation/insertion covering valid attribution, stale tokens after rotation, soft-deleted webhook tokens, and tokens rotated or deleted between initial lookup and insert storing no event and no dangling `webhook_id`.
 - Network derivation at ingest, summary parity with backfilled rows, preservation of existing/non-dict network values, unrelated payloads not becoming network events, and network filtering/value listing.
 - Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases, immediate migration marker initialization and scan skipping on an empty `events` table, payload-before-summary migration ordering with standalone summary migration when the current versioned summary marker is missing (including databases with older summary markers already set), and grouped lookup `events(webhook_id, summary)` index creation on fresh and existing databases. Summary-layer priority tests shall cover source/client and destination fallbacks within the network, parameters, and top-level layers.
-- Schema cleanup migration: a legacy `events.group_key` column/index is removed on startup without altering stored event rows and remaining idempotent across restarts.
+- Schema cleanup migration: a legacy `events.group_key` column/index and a legacy `group_resolutions` table are removed on startup without altering stored event rows or other stored data, and the upgrade remains idempotent across restarts.
 - Atomic webhook soft deletion: not-found (including already deleted), last-webhook refusal, deletion preserving event `webhook_id` and display name, deleted webhook exclusion from active lists/counts and token lookup/rotation, schema upgrade adding `deleted_at`, and concurrent deletion leaving exactly one active webhook.
-- Event grouping by `(webhook_id, summary)`, structured network filters (`network_filters` existence/value/case-insensitive substring/multiple filters, invalid JSON/key/shape 400 responses, MCP `"key"`/`"key=value"` parsing including values containing `=` and `ValueError` on invalid keys/items), free-text `q` remaining free text without token parsing, summary/subtitle-only matching with multi-term AND and non-matching of payload body, source IP, content type, and webhook name, event `webhook_id` filtering (positive id, `-1` for null legacy events, omitted for all), group `status` parameter and `status_counts`, `/api/groups` status validation, event time-range filtering including `hour`/`1hour` aliases, group history isolation for duplicate webhook names and soft-deleted webhooks, resolve/unresolve/reopen behavior (including `resolved_upto`), and API/MCP auth.
+- Event grouping by `(webhook_id, summary)`, structured network filters (`network_filters` existence/value/case-insensitive substring/multiple filters, invalid JSON/key/shape 400 responses, MCP `"key"`/`"key=value"` parsing including values containing `=` and `ValueError` on invalid keys/items), free-text `q` remaining free text without token parsing, summary/subtitle-only matching with multi-term AND and non-matching of payload body, source IP, content type, and webhook name, event `webhook_id` filtering (positive id, `-1` for null legacy events, omitted for all), group list responses returning all groups with only current group fields, event time-range filtering including `hour`/`1hour` aliases, group history isolation for duplicate webhook names and soft-deleted webhooks, and API/MCP auth.
+- Single-event deletion: `DELETE /api/events/<id>` deletes only that event and returns `{ok: true, deleted_id}`, 404 for a missing event, group history neighbors/totals/histogram stay consistent for remaining occurrences, deleting the latest occurrence updates the group's latest event, deleting the last event removes the group from `/api/groups`, events in other webhook groups with the same summary are untouched, removal is idempotent with a subsequent delete returning 404, and remove/resolve endpoints are absent.
 - Settings, retention, pruning, and MCP authentication: retention clamping to 7–3650 days, saved-value precedence over app options and environment, validation/save/cleanup behavior of `POST /api/settings`, validation (`400`) and deletion counts for `/api/events/prune/{days}` and `/api/events/prune-range/{start}/{end}`, MCP auth wrapper accepting path-token and Bearer credentials, rejecting missing/wrong credentials with `401`, failing closed when the token file is missing, and invalidating the old token after rotation with owner-only token file permissions.
 - Event group history aggregate endpoint: 404 for missing events, unfiltered total/first/last seen, ordering and neighbor ids including timestamp ties, duplicate-name webhook isolation, soft-deleted webhook attribution, histogram bucket bounds/sums, network distribution labels/order/counts, plain-text/malformed group members, and responses excluding payload bodies and event lists.
 

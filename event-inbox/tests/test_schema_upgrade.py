@@ -107,6 +107,93 @@ class SchemaUpgradeTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_legacy_group_resolutions_table_dropped_without_touching_data(self) -> None:
+        raw = json.dumps({"name": "Legacy Alarm", "message": "keep me"})
+        conn = sqlite3.connect(db.DB_PATH)
+        try:
+            conn.executescript(LEGACY_SCHEMA)
+            conn.executescript(
+                """
+                CREATE TABLE group_resolutions (
+                    webhook_key INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    resolved_at TEXT NOT NULL,
+                    resolved_upto INTEGER NOT NULL,
+                    PRIMARY KEY (webhook_key, summary)
+                );
+                """
+            )
+            for key, value in MIGRATION_MARKERS.items():
+                conn.execute(
+                    "INSERT INTO settings(key, value) VALUES (?, ?)", (key, value)
+                )
+            conn.execute(
+                """
+                INSERT INTO events
+                    (received_at, source_ip, content_type, size_bytes,
+                     body_text, body_json, body_original, summary, subtitle,
+                     group_key, webhook_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "2027-01-01T00:00:00.000Z",
+                    "10.0.0.1",
+                    "application/json",
+                    len(raw.encode("utf-8")),
+                    raw,
+                    raw,
+                    raw,
+                    "Legacy Alarm",
+                    "keep me",
+                    None,
+                    None,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO group_resolutions
+                    (webhook_key, summary, resolved_at, resolved_upto)
+                VALUES (?, ?, ?, ?)
+                """,
+                (-1, "Legacy Alarm", "2027-01-02T00:00:00.000Z", 1),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        before_rows, _, _ = self._snapshot()
+
+        def tables() -> set[str]:
+            check = sqlite3.connect(db.DB_PATH)
+            try:
+                return {
+                    row[0]
+                    for row in check.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    ).fetchall()
+                }
+            finally:
+                check.close()
+
+        self.assertIn("group_resolutions", tables())
+        db.init_db()
+        self.assertNotIn("group_resolutions", tables())
+        after_rows, _, _ = self._snapshot()
+        self.assertEqual(after_rows, before_rows)
+        with db._db() as check:
+            markers = {
+                row["key"]: row["value"]
+                for row in check.execute(
+                    "SELECT key, value FROM settings"
+                ).fetchall()
+            }
+        self.assertEqual(markers, MIGRATION_MARKERS)
+
+        db.init_db()
+        self.assertNotIn("group_resolutions", tables())
+        again_rows, _, _ = self._snapshot()
+        self.assertEqual(again_rows, before_rows)
+
     def test_legacy_group_key_column_and_index_removed_without_touching_data(self) -> None:
         raw = json.dumps(
             {

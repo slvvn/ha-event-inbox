@@ -94,7 +94,7 @@ class WebhookDeleteTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in listed["items"]], [event_id])
         self.assertEqual(listed["items"][0]["webhook_name"], "Second")
 
-        groups = db.list_groups(status="all")
+        groups = db.list_groups()
         self.assertEqual(groups["total"], 1)
         self.assertEqual(groups["items"][0]["webhook_id"], second_id)
         self.assertEqual(groups["items"][0]["webhook_name"], "Second")
@@ -134,13 +134,6 @@ class WebhookDeleteTest(unittest.TestCase):
                 CREATE TABLE settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
-                );
-                CREATE TABLE group_resolutions (
-                    webhook_key INTEGER NOT NULL,
-                    summary TEXT NOT NULL,
-                    resolved_at TEXT NOT NULL,
-                    resolved_upto INTEGER NOT NULL,
-                    PRIMARY KEY (webhook_key, summary)
                 );
                 INSERT INTO webhooks(name, token, created_at)
                 VALUES ('Existing', 'legacy-token-value', '2027-01-01T00:00:00.000Z');

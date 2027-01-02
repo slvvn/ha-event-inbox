@@ -8,13 +8,15 @@ the history in a fast, Sentry-like UI.
   to 64 KB, no schema required
 - **Multiple webhooks:** create separate named URLs/tokens in Settings (e.g.
   UniFi alarms, backups, scripts); each event records which webhook received it
-- **Grouping & resolution:** repeated events are grouped by webhook and summary;
-  the list defaults to unresolved groups, and groups can be resolved or
-  unresolved. A newer event in a resolved group reopens it automatically.
-- **Search & filters:** filter by status, webhook, time range, and structured
-  network fields; free text matches group summary and subtitle only. The search
-  bar uses filter tags with autocomplete for webhook names, network keys, and
+- **Grouping:** repeated events are grouped by webhook and summary with trend,
+  count, and last-seen columns; every group is shown normally.
+- **Search & filters:** filter by webhook, time range, and structured network
+  fields; free text matches group summary and subtitle only. The search bar
+  uses filter tags with autocomplete for webhook names, network keys, and
   observed network values.
+- **Event detail & deletion:** inspect the payload, group history, and network
+  distribution for an event, and delete just that single occurrence from its
+  detail page after confirmation.
 - **Structured payloads:** UniFi-style network payloads get a `"Name — Policy"`
   summary (device/destination in the subtitle) plus network detail and network
   distribution cards. PetKit T4 local add-on events are recognized and shown
@@ -52,8 +54,6 @@ browser; the backend and MCP never parse token syntax from `q`.
 
 UI filter tokens (converted client-side into structured API parameters):
 
-- `status:unresolved`, `status:resolved`, `status:all` — group status filter
-  (default `unresolved`)
 - `network:<key>` — events where the network field is present and non-empty
 - `network:<key>=<value>` or `network:<key>="<quoted value>"` — case-insensitive
   substring match on the network field value
@@ -70,9 +70,6 @@ API and MCP:
 - MCP `list_events` takes `network_filters` as a list of strings: `"action"`
   (existence) or `"action=blocked"` (split on the first `=`; values may contain
   `=`). Invalid keys/items raise an error.
-- `status` on `GET /api/groups` is `unresolved|resolved|all` (default
-  `unresolved`).
-
 Supported network keys: `action`, `direction`, `protocol`, `source`,
 `source_ip`, `source_port`, `source_mac`, `source_zone`, `destination`,
 `destination_ip`, `destination_port`, `destination_domain`,
@@ -106,7 +103,7 @@ Tools:
 - `list_events(q, network_filters, range_days, range_hours, webhook, page,
   page_size)` — newest first; 1-based page, page size 1–100; `q` is free text
   matching summary/subtitle only; `network_filters` is a list of `"key"` or
-  `"key=value"` strings; status filtering is group-level via `/api/groups`
+  `"key=value"` strings
 - `get_event(event_id)`
 - `list_webhooks()`
 - `create_webhook(name)`
@@ -129,21 +126,19 @@ the intake listener (port `8099`).
   if invalid), `page`, `page_size`, `include_body` (adds
   `is_json`/`body_json` to items)
 - `GET /api/groups` — params `q` (free text only), `range`, `webhook`,
-  `status` (`unresolved|resolved|all`, default `unresolved`),
   `network_filters` (same JSON shape as `/api/events`; 400 if invalid), `page`,
-  `page_size`; returns groups with counts, status counts, histogram, and
-  resolution state
+  `page_size`; returns all groups with counts and histogram
 - `GET /api/network/fields` — ordered network field metadata
   `{fields:[{key,label}]}` (the UI loads field keys/labels from here)
 - `GET /api/network/values` — params `key`, `range`, `webhook`; distinct values
   and counts for a network field (top 50)
 - `GET /api/events/{id}` — event detail
+- `DELETE /api/events/{id}` — delete only that single event; returns
+  `{"ok": true, "deleted_id": id}` or 404 if missing
 - `GET /api/events/{id}/group` — server-side aggregate group history for the
   event's group: `total`, `first_seen`/`last_seen`, `older_event_id`/
   `newer_event_id`, 24-bucket all-time `histogram`, and network value
   `distribution` (no payloads or event lists)
-- `POST /api/events/{id}/resolve` — resolve the event's group
-- `DELETE /api/events/{id}/resolve` — unresolve the event's group
 - `POST /api/events/prune/{older_than_days}` — delete events older than N days
   (`0..36500`)
 - `POST /api/events/prune-range/{start_epoch}/{end_epoch}` — delete events in an

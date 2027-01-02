@@ -26,7 +26,7 @@ async function request(path, options = {}) {
   return data;
 }
 
-function eventParams({ q = "", range = "", webhook = "", webhook_id = null, summary = "", networkFilters = [], status = "", page = 1, pageSize = 0, includeBody = false } = {}) {
+function eventParams({ q = "", range = "", webhook = "", webhook_id = null, summary = "", networkFilters = [], page = 1, pageSize = 0, includeBody = false } = {}) {
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   if (range && range !== "all") params.set("range", range);
@@ -38,7 +38,6 @@ function eventParams({ q = "", range = "", webhook = "", webhook_id = null, summ
   if (networkFilters && networkFilters.length) {
     params.set("network_filters", JSON.stringify(networkFilters));
   }
-  if (status) params.set("status", status);
   if (page > 1) params.set("page", String(page));
   if (pageSize) params.set("page_size", String(pageSize));
   if (includeBody) params.set("include_body", "1");
@@ -47,8 +46,7 @@ function eventParams({ q = "", range = "", webhook = "", webhook_id = null, summ
 
 export const api = {
   events(options = {}) {
-    const { status, ...eventOptions } = options;
-    const qs = eventParams(eventOptions);
+    const qs = eventParams(options);
     return request("api/events" + (qs ? "?" + qs : ""));
   },
   groups(options = {}) {
@@ -72,11 +70,8 @@ export const api = {
   eventGroup(id) {
     return request("api/events/" + encodeURIComponent(id) + "/group");
   },
-  resolveEvent(id, resolved = true) {
-    return request(
-      "api/events/" + encodeURIComponent(id) + "/resolve",
-      { method: resolved ? "POST" : "DELETE" }
-    );
+  deleteEvent(id) {
+    return request("api/events/" + encodeURIComponent(id), { method: "DELETE" });
   },
   settings() {
     return request("api/settings");

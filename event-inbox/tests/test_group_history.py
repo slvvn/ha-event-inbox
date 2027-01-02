@@ -116,7 +116,7 @@ class GroupHistoryTest(unittest.TestCase):
         self.assertEqual(event["webhook_id"], deleted_id)
         self.assertEqual(event["webhook_name"], "Retired")
 
-        groups = db.list_groups(status="all")
+        groups = db.list_groups()
         group_by_webhook = {
             item["webhook_id"]: item for item in groups["items"]
         }
