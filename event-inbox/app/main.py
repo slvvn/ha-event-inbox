@@ -320,15 +320,18 @@ async def hook_intake(token: str, request: Request) -> JSONResponse:
 
     try:
         event_id = await asyncio.to_thread(
-            db.insert_event,
+            db.insert_event_for_token,
+            token,
             source_ip,
             content_type,
             body,
-            webhook["id"],
         )
     except Exception:
         log.exception("failed to store event")
         return JSONResponse({"ok": False, "error": "storage error"}, status_code=500)
+
+    if event_id is None:
+        return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
 
     log.info(
         "event %s received via %s from %s (%s, %d bytes)",

@@ -585,13 +585,18 @@ def set_retention_days(days: int) -> int:
 # --- events --------------------------------------------------------------
 
 
-def insert_event(
-    source_ip: str,
-    content_type: str,
-    body: bytes,
-    webhook_id: int | None = None,
-    received_at: str | None = None,
-) -> int:
+_INSERT_EVENT_SQL = """
+    INSERT INTO events
+        (received_at, source_ip, content_type, size_bytes,
+         body_text, body_json, body_original, summary, subtitle,
+         webhook_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+
+def _prepare_event(
+    body: bytes, received_at: str | None = None
+) -> tuple[str, str, str | None, str, str]:
     received_at = received_at or now_utc()
     text = body.decode("utf-8", errors="replace")
     is_json, parsed = extract.parse_json_text(text)
@@ -603,15 +608,22 @@ def insert_event(
     body_json = (
         json.dumps(parsed, ensure_ascii=False, separators=(",", ":")) if is_json else None
     )
+    return received_at, text, body_json, summary, subtitle
+
+
+def insert_event(
+    source_ip: str,
+    content_type: str,
+    body: bytes,
+    webhook_id: int | None = None,
+    received_at: str | None = None,
+) -> int:
+    received_at, text, body_json, summary, subtitle = _prepare_event(
+        body, received_at
+    )
     with _db() as conn:
         cur = conn.execute(
-            """
-            INSERT INTO events
-                (received_at, source_ip, content_type, size_bytes,
-                 body_text, body_json, body_original, summary, subtitle,
-                 webhook_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+            _INSERT_EVENT_SQL,
             (
                 received_at,
                 source_ip or "",
@@ -626,6 +638,58 @@ def insert_event(
             ),
         )
         return int(cur.lastrowid)
+
+
+def insert_event_for_token(
+    token: str,
+    source_ip: str,
+    content_type: str,
+    body: bytes,
+    received_at: str | None = None,
+) -> int | None:
+    """Atomically validate an active webhook token and insert its event.
+
+    Returns None without storing anything when the token is unknown, rotated,
+    or belongs to a deleted webhook.
+    """
+    if not token:
+        return None
+    received_at, text, body_json, summary, subtitle = _prepare_event(
+        body, received_at
+    )
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT id FROM webhooks WHERE token = ? AND deleted_at IS NULL",
+            (token,),
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return None
+        cur = conn.execute(
+            _INSERT_EVENT_SQL,
+            (
+                received_at,
+                source_ip or "",
+                content_type or "",
+                len(body),
+                text,
+                body_json,
+                text,
+                summary,
+                subtitle,
+                int(row["id"]),
+            ),
+        )
+        event_id = int(cur.lastrowid)
+        conn.commit()
+        return event_id
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _escape_like(value: str) -> str:

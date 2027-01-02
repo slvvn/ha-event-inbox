@@ -164,20 +164,21 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
 
 `POST /hook/<token>` on the intake listener shall:
 
-1. Look up the webhook by exact token among active webhooks (`deleted_at IS NULL`). Unknown/empty tokens and tokens belonging to deleted webhooks return HTTP `404` with JSON `{"ok": false, "error": "not found"}`.
+1. Before reading the body, look up the webhook by exact token among active webhooks (`deleted_at IS NULL`) for fast rejection. Unknown/empty tokens and tokens belonging to deleted webhooks return HTTP `404` with JSON `{"ok": false, "error": "not found"}`.
 2. Stream/read the body with a hard limit of 65,536 bytes inclusive. Exceeding the limit returns HTTP `413` with `{"ok": false, "error": "payload too large (max 64 KB)"}`.
 3. Reject an empty body with HTTP `400` and `{"ok": false, "error": "empty body"}`.
 4. Record `content_type` from the request header, defaulting to `application/octet-stream`.
 5. Record `source_ip` from the first `X-Forwarded-For` entry when present, otherwise from the socket peer.
 6. Decode body bytes as UTF-8 with replacement, detect JSON via JSON parsing, derive summary/subtitle and any network fields, store the event attributed to the webhook, and return HTTP `202` with `{"ok": true, "event_id": <id>}`.
-7. On storage failure, log the error and return HTTP `500` with `{"ok": false, "error": "storage error"}`.
-8. Never require a particular content type or reject an unknown JSON shape; unknown payloads fall back safely.
+7. Token validation and event insertion shall be atomic with respect to token rotation and webhook deletion: within a single SQLite write transaction (`BEGIN IMMEDIATE`), the request token shall be resolved to an active webhook and the event inserted with that webhook's `id` before commit. If the token is rotated or its webhook is deleted after the initial lookup (for example while the body is uploading), no event shall be stored and the request shall return HTTP `404` with `{"ok": false, "error": "not found"}`. No stored event shall reference a `webhook_id` that did not own an active token at insert commit time.
+8. On storage failure, log the error and return HTTP `500` with `{"ok": false, "error": "storage error"}`.
+9. Never require a particular content type or reject an unknown JSON shape; unknown payloads fall back safely.
 
 ### 4.2 Webhook management semantics
 
 - Creating a webhook requires a trimmed non-empty name of 1–80 characters and generates a random token (`secrets.token_urlsafe(32)` or equivalent ≥32 URL-safe characters). Names may repeat and may be reused after deletion; each webhook is identified by `id`.
 - Webhook list items shall include `id`, `name`, `token`, `created_at`, `event_count`, and `last_received_at` (null if none) and shall include only active webhooks.
-- Rotating a webhook token shall replace the token immediately so the old URL stops working; rotating a missing or deleted id returns not found.
+- Rotating a webhook token shall replace the token immediately so the old URL stops working; rotating a missing or deleted id returns not found. Rotation and deletion apply immediately to intake, including requests already in flight: a request whose token is rotated or deleted before its atomic validation-and-insert transaction commits shall be rejected with HTTP `404` and never stored.
 - Deleting a webhook shall atomically verify that the target is an active webhook, enforce that at least one active webhook remains, mark it deleted by setting `deleted_at` to the current UTC timestamp, and keep existing events attributed to its `webhook_id` in one SQLite write transaction. Deleted webhooks retain their row and name for event/group display, immediately stop accepting intake, and are excluded from active lists, counts, and token rotation. Statuses map to:
   - missing or already deleted → HTTP `404` `"Webhook not found"` / MCP `ValueError("Webhook <id> not found")`
   - last active webhook → HTTP `400` `"Keep at least one webhook"` / MCP `ValueError("Keep at least one webhook")`
@@ -485,7 +486,7 @@ Tools:
 
 ## 10. Reliability, Security, and Data Integrity Invariants
 
-- Streaming intake shall enforce the 64 KiB limit before buffering beyond the limit; empty body and unknown token are rejected before insert.
+- Streaming intake shall enforce the 64 KiB limit before buffering beyond the limit; empty body and unknown token are rejected before insert. Intake token validation and event insertion shall be atomic (`BEGIN IMMEDIATE` on one connection, rollback when the token is no longer active), so token rotation or webhook deletion immediately applies and cannot leave orphan events with a stale or deleted `webhook_id`.
 - All SQL values shall be parameterized; dynamic network field names shall come only from the fixed allowlist; LIKE patterns escape `%`, `_`, and `\\`.
 - `network`/`petkit` JSON access shall guard invalid JSON before calling JSON functions.
 - Deleting a webhook and enforcing the last-active-webhook invariant shall be atomic (`BEGIN IMMEDIATE`), with rollback on error and connection closure in `finally`; deletion shall soft-delete via `deleted_at` and preserve event `webhook_id`/name attribution. Deleted webhook tokens shall be rejected by intake and token rotation, and deleted webhooks shall be excluded from active lists and counts.
@@ -503,7 +504,7 @@ Tools:
 The repository shall include a runnable stdlib test suite covering at minimum:
 
 - Fresh initialization creates storage and default webhook/MCP token.
-- Intake validation (size, empty body, unknown token) and valid JSON/text event storage.
+- Intake validation (size, empty body, unknown token) and valid JSON/text event storage; atomic intake token validation/insertion covering valid attribution, stale tokens after rotation, soft-deleted webhook tokens, and tokens rotated or deleted between initial lookup and insert storing no event and no dangling `webhook_id`.
 - Network derivation at ingest, summary parity with backfilled rows, preservation of existing/non-dict network values, unrelated payloads not becoming network events, and network filtering/value listing.
 - Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases.
 - Atomic webhook soft deletion: not-found (including already deleted), last-webhook refusal, deletion preserving event `webhook_id` and display name, deleted webhook exclusion from active lists/counts and token lookup/rotation, schema upgrade adding `deleted_at`, and concurrent deletion leaving exactly one active webhook.
