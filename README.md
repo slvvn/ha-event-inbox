@@ -137,3 +137,22 @@ the intake listener (port `8099`).
 - `GET/POST /api/webhooks`, `POST /api/webhooks/{id}/rotate`,
   `DELETE /api/webhooks/{id}`
 - `POST /api/mcp/rotate-token` — rotate the MCP token
+
+## Development / verification
+
+Backend tests use stdlib `unittest` with isolated temporary data directories:
+
+```sh
+python -m unittest discover -s event-inbox/tests -v
+```
+
+Frontend production build:
+
+```sh
+cd event-inbox/frontend
+npm ci
+npm run build
+```
+
+CI (`.github/workflows/ci.yml`) runs the backend test suite and the frontend
+production build on every push and pull request.
