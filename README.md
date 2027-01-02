@@ -11,6 +11,10 @@ the history in a fast, Sentry-like UI.
 - **Grouping:** repeated events are grouped by webhook and summary with trend,
   count, and last-seen columns; every group is shown normally. Overview rows
   do not show webhook badges; webhook attribution appears on event detail.
+- **Severity:** each event group has a Low, Medium, or High severity (default
+  Medium) shown as a colored dropdown pill in the overview; change it directly
+  on the group row. Severity is stored per group (webhook + summary) and
+  cleaned up when the group's last event is removed.
 - **Search & filters:** filter by webhook, time range, and structured network
   fields; free text matches group summary and subtitle only. The search bar
   uses filter tags with autocomplete for webhook names, network keys, and
@@ -128,7 +132,8 @@ the intake listener (port `8099`).
   `is_json`/`body_json` to items)
 - `GET /api/groups` — params `q` (free text only), `range`, `webhook`,
   `network_filters` (same JSON shape as `/api/events`; 400 if invalid), `page`,
-  `page_size`; returns all groups with counts and histogram
+  `page_size`; returns all groups with counts, histogram, and `severity`
+  (`low`/`medium`/`high`, default `medium`)
 - `GET /api/network/fields` — ordered network field metadata
   `{fields:[{key,label}]}` (the UI loads field keys/labels from here)
 - `GET /api/network/values` — params `key`, `range`, `webhook`; distinct values
@@ -136,6 +141,11 @@ the intake listener (port `8099`).
 - `GET /api/events/{id}` — event detail
 - `DELETE /api/events/{id}` — delete only that single event; returns
   `{"ok": true, "deleted_id": id}` or 404 if missing
+- `PUT /api/events/{id}/severity` — body `{"severity": "low" | "medium" | "high"}`
+  (case-insensitive, trimmed); sets the severity for the event's group and
+  returns `{"ok": true, "webhook_id": ..., "summary": ..., "severity": ...}`;
+  400 with `severity must be low, medium or high` for invalid, missing,
+  non-string, or malformed bodies; 404 if the event is missing
 - `GET /api/events/{id}/group` — server-side aggregate group history for the
   event's group: `total`, `first_seen`/`last_seen`, `older_event_id`/
   `newer_event_id`, 24-bucket all-time `histogram`, and network value

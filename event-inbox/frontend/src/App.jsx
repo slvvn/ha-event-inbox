@@ -38,6 +38,12 @@ const RANGE_LABELS = {
   "7": "Last 7 days",
   "30": "Last 30 days",
 };
+const SEVERITY_LEVELS = ["low", "medium", "high"];
+const SEVERITY_LABELS = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+};
 function networkTokenKey(token) {
   const match = String(token || "").match(/^network:([a-z0-9_]+)/i);
   return match ? match[1].toLowerCase() : "";
@@ -743,6 +749,71 @@ function CopyIcon() {
   );
 }
 
+function GroupSeverity(props) {
+  const [pending, setPending] = createSignal(null);
+  const [saved, setSaved] = createSignal(null);
+  const current = () => {
+    const value = pending() || saved() || props.severity || "medium";
+    return SEVERITY_LEVELS.includes(value) ? value : "medium";
+  };
+
+  function stop(event) {
+    event.stopPropagation();
+  }
+
+  function onChange(event) {
+    event.stopPropagation();
+    const next = event.currentTarget.value;
+    if (!SEVERITY_LEVELS.includes(next) || next === current()) return;
+    setPending(next);
+    api
+      .setEventSeverity(props.eventId, next)
+      .then((res) => {
+        const severity = SEVERITY_LEVELS.includes(res?.severity)
+          ? res.severity
+          : next;
+        setSaved(severity);
+        props.toast(`Severity set to ${SEVERITY_LABELS[severity]}`);
+        return props.queryClient.invalidateQueries({ queryKey: ["groups"] });
+      })
+      .catch((err) => {
+        props.toast(err?.message || "Couldn't update severity", "error");
+      })
+      .finally(() => setPending(null));
+  }
+
+  return (
+    <div
+      class="severity-cell"
+      onClick={stop}
+      onMouseDown={stop}
+      onPointerDown={stop}
+      onKeyDown={stop}
+    >
+      <span
+        class="severity-pill"
+        classList={{
+          low: current() === "low",
+          medium: current() === "medium",
+          high: current() === "high",
+        }}
+      >
+        <select
+          class="severity-select"
+          value={current()}
+          disabled={pending() !== null}
+          aria-label={`Severity for ${props.summary}`}
+          onChange={onChange}
+        >
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+        </select>
+      </span>
+    </div>
+  );
+}
+
 function ListSkeleton() {
   const widths = [58, 74, 66, 52, 70, 45];
   return (
@@ -759,6 +830,9 @@ function ListSkeleton() {
                   style={`width:${Math.min(92, width + 22)}%`}
                 />
               </div>
+            </div>
+            <div class="severity-cell">
+              <div class="skeleton skeleton-severity" />
             </div>
             <div class="group-chart-cell">
               <div class="skeleton skeleton-chart" />
@@ -925,6 +999,7 @@ function SettingsSkeleton() {
 }
 
 function EventsView(props) {
+  const queryClient = useQueryClient();
   const [busy, setBusy] = createSignal(false);
   const [webhookNames, setWebhookNames] = createSignal(null);
   const [webhookState, setWebhookState] = createSignal("loading");
@@ -1913,6 +1988,7 @@ function EventsView(props) {
       >
         <div class="list-head group-head">
           <span>Event</span>
+          <span>Severity</span>
           <span>Trend</span>
           <span style="text-align:right">Events</span>
           <span style="text-align:right">Last seen</span>
@@ -2068,6 +2144,13 @@ function EventsView(props) {
                           <div class="row-sub">{group.subtitle || ""}</div>
                         </div>
                       </div>
+                      <GroupSeverity
+                        eventId={group.latest_event_id}
+                        summary={group.summary}
+                        severity={group.severity}
+                        toast={props.toast}
+                        queryClient={queryClient}
+                      />
                       <div class="group-chart-cell">
                         <details class="trend-details">
                           <summary

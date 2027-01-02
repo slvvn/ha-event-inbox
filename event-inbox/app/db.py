@@ -25,6 +25,8 @@ DEFAULT_RETENTION_DAYS = 90
 MIN_RETENTION_DAYS = 7
 MAX_RETENTION_DAYS = 3650
 PAGE_SIZE = 50
+SEVERITY_VALUES = ("low", "medium", "high")
+DEFAULT_SEVERITY = "medium"
 
 
 def now_utc() -> str:
@@ -321,6 +323,13 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS group_severities (
+                webhook_key INTEGER NOT NULL,
+                summary TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (webhook_key, summary)
             );
             CREATE INDEX IF NOT EXISTS idx_events_received_at
                 ON events(received_at DESC);
@@ -922,6 +931,10 @@ def list_groups(
         GROUP BY COALESCE(e.webhook_id, -1), e.summary
     """
     outer_from = f"FROM ({group_sql}) g"
+    severity_join = (
+        "LEFT JOIN group_severities gs "
+        "ON gs.webhook_key = g.webhook_key AND gs.summary = g.summary"
+    )
 
     with _db() as conn:
         total = int(
@@ -936,6 +949,7 @@ def list_groups(
             f"""
             SELECT g.summary, g.webhook_id, g.webhook_name, g.event_count,
                    g.first_seen, g.last_seen, g.latest_event_id,
+                   COALESCE(gs.severity, 'medium') AS severity,
                    e.subtitle, e.content_type, e.source_ip,
                    CASE WHEN json_valid(e.body_json) THEN
                         CASE WHEN json_type(e.body_json, '$.network') = 'object'
@@ -955,6 +969,7 @@ def list_groups(
                              THEN 1 ELSE 0 END
                         ELSE 0 END AS is_petkit
             {outer_from}
+            {severity_join}
             JOIN events e ON e.id = g.latest_event_id
             ORDER BY g.last_seen DESC, g.latest_event_id DESC
             LIMIT ? OFFSET ?
@@ -1074,10 +1089,72 @@ def network_values(
     return [{"value": str(row["value"]), "count": int(row["count"])} for row in rows]
 
 
+def set_group_severity(event_id: int, severity: str) -> dict[str, Any] | None:
+    """Set severity for the event's group keyed by (webhook_key, summary)."""
+    clean = severity.strip().lower() if isinstance(severity, str) else ""
+    if clean not in SEVERITY_VALUES:
+        raise ValueError("severity must be low, medium or high")
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT webhook_id, summary FROM events WHERE id = ?",
+            (event_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        webhook_id = row["webhook_id"]
+        webhook_key = int(webhook_id) if webhook_id is not None else -1
+        summary = str(row["summary"])
+        conn.execute(
+            """
+            INSERT INTO group_severities(webhook_key, summary, severity, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(webhook_key, summary) DO UPDATE SET
+                severity = excluded.severity,
+                updated_at = excluded.updated_at
+            """,
+            (webhook_key, summary, clean, now_utc()),
+        )
+    return {
+        "webhook_id": int(webhook_id) if webhook_id is not None else None,
+        "summary": summary,
+        "severity": clean,
+    }
+
+
+def _cleanup_orphan_group_severities(conn: sqlite3.Connection) -> None:
+    """Remove stored severities whose group has no remaining events."""
+    # Separate exact webhook matches from the legacy -1 (NULL webhook_id)
+    # key so each NOT EXISTS subquery can search events via
+    # idx_events_webhook_summary(webhook_id, summary).
+    conn.execute(
+        """
+        DELETE FROM group_severities
+        WHERE webhook_key != -1
+          AND NOT EXISTS (
+              SELECT 1 FROM events e
+              WHERE e.webhook_id = group_severities.webhook_key
+                AND e.summary = group_severities.summary
+          )
+        """
+    )
+    conn.execute(
+        """
+        DELETE FROM group_severities
+        WHERE webhook_key = -1
+          AND NOT EXISTS (
+              SELECT 1 FROM events e
+              WHERE e.webhook_id IS NULL
+                AND e.summary = group_severities.summary
+          )
+        """
+    )
+
+
 def delete_event(event_id: int) -> bool:
     """Delete a single event by id. Returns True when a row was deleted."""
     with _db() as conn:
         cur = conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+        _cleanup_orphan_group_severities(conn)
         return int(cur.rowcount or 0) > 0
 
 
@@ -1329,6 +1406,7 @@ def delete_events_older_than(days: float) -> int:
     cutoff = _utc_cutoff_iso(days=days)
     with _db() as conn:
         cur = conn.execute("DELETE FROM events WHERE received_at < ?", (cutoff,))
+        _cleanup_orphan_group_severities(conn)
         return int(cur.rowcount or 0)
 
 
@@ -1340,6 +1418,7 @@ def delete_events_between(start_epoch: float, end_epoch: float) -> int:
             "DELETE FROM events WHERE received_at >= ? AND received_at <= ?",
             (start, end),
         )
+        _cleanup_orphan_group_severities(conn)
         return int(cur.rowcount or 0)
 
 
@@ -1348,6 +1427,7 @@ def cleanup_expired() -> int:
     cutoff = _utc_cutoff_iso(days=days)
     with _db() as conn:
         cur = conn.execute("DELETE FROM events WHERE received_at < ?", (cutoff,))
+        _cleanup_orphan_group_severities(conn)
         return int(cur.rowcount or 0)
 
 

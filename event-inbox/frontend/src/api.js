@@ -73,6 +73,13 @@ export const api = {
   deleteEvent(id) {
     return request("api/events/" + encodeURIComponent(id), { method: "DELETE" });
   },
+  setEventSeverity(id, severity) {
+    return request("api/events/" + encodeURIComponent(id) + "/severity", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ severity }),
+    });
+  },
   settings() {
     return request("api/settings");
   },

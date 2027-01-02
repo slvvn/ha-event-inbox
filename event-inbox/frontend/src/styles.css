@@ -20,6 +20,15 @@
   --ok-ink: #2e7d32;
   --warn: #8a5300;
   --danger: #c62828;
+  --severity-low-bg: #e8f5e9;
+  --severity-low-ink: #1b5e20;
+  --severity-low-border: #a5cfa8;
+  --severity-medium-bg: #fdf3e1;
+  --severity-medium-ink: #7a4800;
+  --severity-medium-border: #d9b98b;
+  --severity-high-bg: #fdecec;
+  --severity-high-ink: #b71c1c;
+  --severity-high-border: #e3a8a8;
   --code-bg: #1c1c1c;
   --code-text: #e1e1e1;
   --code-key: #7cc7ff;
@@ -52,6 +61,15 @@
   --ok-ink: #81c784;
   --warn: #ffb74d;
   --danger: #e57373;
+  --severity-low-bg: #1f3322;
+  --severity-low-ink: #a5d6a7;
+  --severity-low-border: #3e6b45;
+  --severity-medium-bg: #3a2a14;
+  --severity-medium-ink: #ffcc80;
+  --severity-medium-border: #7a5a2e;
+  --severity-high-bg: #3d1b1b;
+  --severity-high-ink: #ffb3b3;
+  --severity-high-border: #7a3a3a;
   --code-bg: #0d0d0d;
   --code-text: #e1e1e1;
   --code-null: #9b9b9b;
@@ -642,7 +660,88 @@ input.control:focus {
 .group-row {
   /* Cap the event track so metrics stay within comfortable scanning distance on
      1400px screens; the trailing 1fr absorbs leftover width. */
-  grid-template-columns: minmax(0, 780px) 132px 72px 96px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 720px) 110px 132px 72px 96px minmax(0, 1fr);
+}
+.severity-cell {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.severity-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  max-width: 104px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.severity-pill::after {
+  content: "";
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-65%) rotate(45deg);
+  pointer-events: none;
+}
+.severity-pill.low {
+  background: var(--severity-low-bg);
+  border-color: var(--severity-low-border);
+  color: var(--severity-low-ink);
+}
+.severity-pill.medium {
+  background: var(--severity-medium-bg);
+  border-color: var(--severity-medium-border);
+  color: var(--severity-medium-ink);
+}
+.severity-pill.high {
+  background: var(--severity-high-bg);
+  border-color: var(--severity-high-border);
+  color: var(--severity-high-ink);
+}
+.group-row:hover .severity-pill,
+.group-row:focus-within .severity-pill,
+.severity-pill:hover {
+  border-color: currentColor;
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
+}
+.severity-pill:focus-within {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+.severity-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 28px 0 11px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  cursor: pointer;
+  outline: none;
+}
+.severity-select:disabled {
+  cursor: wait;
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
+}
+.severity-select option {
+  background: var(--panel);
+  color: var(--text);
 }
 .group-chart-cell {
   position: relative;
@@ -740,6 +839,11 @@ input.control:focus {
   width: 100%;
   height: 26px;
   border-radius: 4px;
+}
+.skeleton-severity {
+  width: 84px;
+  height: 28px;
+  border-radius: 999px;
 }
 .group-row {
   cursor: pointer;
@@ -1559,7 +1663,8 @@ pre.code {
     animation: none;
   }
   .search-suggest-item,
-  .search {
+  .search,
+  .severity-pill {
     transition: none;
   }
 }
@@ -1621,10 +1726,19 @@ pre.code {
     grid-column: 1;
     grid-row: 1;
   }
+  .group-row .severity-cell {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 2px;
+  }
+  .group-row .severity-pill {
+    width: 132px;
+    max-width: 100%;
+  }
   .group-chart-cell {
     display: flex;
     grid-column: 1 / -1;
-    grid-row: 2;
+    grid-row: 3;
     margin-top: 2px;
   }
   .group-mini-bars {
@@ -1696,6 +1810,12 @@ pre.code {
   .trend-summary {
     min-height: 32px;
   }
+  .severity-pill {
+    min-height: 44px;
+  }
+  .severity-select {
+    font-size: 14px;
+  }
   .search-suggest-item {
     min-height: 44px;
   }
@@ -1708,5 +1828,15 @@ pre.code {
   .search-suggest-item.active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+  .severity-pill {
+    border-color: ButtonText;
+    background: Canvas;
+    color: ButtonText;
+  }
+  .severity-pill:focus-within,
+  .severity-select:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }

@@ -46,7 +46,7 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 
 - Generic webhook intake, named webhook endpoints, URL token rotation, and deactivation/deletion.
 - Local event storage with configurable retention.
-- Event grouping by webhook identity and derived summary.
+- Event grouping by webhook identity and derived summary, with a persisted per-group severity level (Low/Medium/High) editable from the overview.
 - Free-text, webhook, network-field, and time-range filtering.
 - Structured recognition and display of UniFi-style network payloads and PetKit T4/local-add-on events.
 - Event detail view with metadata, structured cards, payload table/raw views, occurrence navigation, single-event deletion, and network value distribution.
@@ -139,6 +139,8 @@ Storage shall be local SQLite at `/data/events.db` (WAL mode), with the data dir
 
 **`settings`** shall be a key/value table for persisted settings and one-shot migration markers.
 
+**`group_severities`** shall store per-group severity keyed by `(webhook_key, summary)`, where `webhook_key` is the group's `webhook_id` or `-1` for events without a webhook. Each row shall contain `webhook_key`, `summary`, `severity` (`low`, `medium`, or `high`), and `updated_at`, with `(webhook_key, summary)` as the primary key. Groups without a stored row shall default to `medium`. The table shall be created idempotently on startup for new and existing databases without altering existing data.
+
 Indexes shall exist on `events(received_at DESC)`, `events(webhook_id, summary)` for grouped lookup, and `events(webhook_id)` for event webhook ownership. Missing indexes shall be created idempotently on startup for both new and existing databases.
 
 ### 3.2 Storage invariants
@@ -157,7 +159,7 @@ Indexes shall exist on `events(received_at DESC)`, `events(webhook_id, summary)`
   - Missing `network` objects shall be backfilled from `parameters` for legacy rows without overwriting existing values.
 - Existing databases shall gain missing schema columns, including `webhooks.deleted_at`, through idempotent `ALTER TABLE` upgrades on startup, and shall drop obsolete schema elements such as a legacy `events.group_key` column and its index and a legacy `group_resolutions` table without altering stored event rows.
 - Deleting a webhook shall only set `webhooks.deleted_at`; events shall retain their `webhook_id`, and event/group queries shall continue to resolve the deleted webhook's name for display and attribution.
-- Deleting a single event by id shall remove only that event row; group membership, history aggregates, and event counts shall be derived from the remaining events, and deleting the last event in a group shall remove the group from group listings. Retention cleanup, pruning, and single-event deletion shall leave no orphaned group records.
+- Deleting a single event by id shall remove only that event row; group membership, history aggregates, and event counts shall be derived from the remaining events, and deleting the last event in a group shall remove the group from group listings. Retention cleanup, pruning, and single-event deletion shall leave no orphaned group records or group severity rows; once a group has no remaining events its stored severity is removed so a later re-created group starts at the default `medium` severity.
 
 ---
 
@@ -325,6 +327,7 @@ Event list rows shall classify groups by latest matching event in this priority:
 - A group's displayed counts, first/last seen, latest matching event, type classification, and trend histogram shall be computed over the events matching the active query, filters, and time range.
 - Groups shall be ordered by latest matching event time descending, then latest event id descending.
 - Each group shall include a 24-bucket histogram over the active time range (or from the earliest matching event, clamped to at least a one-hour window when range is All time).
+- Group severity shall be stored per stable group identity `(webhook_key, summary)` with allowed values `low`, `medium`, and `high` and default `medium` when no stored value exists. Setting severity through any event in a group updates that group; groups with the same summary on different webhooks (or legacy events with no webhook) have independent severities. Soft-deleted webhooks retain their group severity while their events remain.
 
 ### 6.2 Search and filtering
 
@@ -359,7 +362,7 @@ Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates leg
 
 ### 6.4 API list shapes
 
-- `/api/groups` returns `items`, `total`, `page`, `page_size`, `total_pages`, `histogram_start`, `histogram_end`; each group item includes summary, webhook id/name, event_count, first_seen, last_seen, latest_event_id, latest subtitle/content_type/source_ip, `is_network`, `is_petkit`, and 24-element histogram.
+- `/api/groups` returns `items`, `total`, `page`, `page_size`, `total_pages`, `histogram_start`, `histogram_end`; each group item includes summary, webhook id/name, `severity` (`low`, `medium`, or `high`; default `medium`), event_count, first_seen, last_seen, latest_event_id, latest subtitle/content_type/source_ip, `is_network`, `is_petkit`, and 24-element histogram.
 - `/api/events` returns `items`, `total`, `page`, `page_size`, `total_pages`; items include event metadata plus `webhook_name`, optional `is_json`/`body_json` when `include_body=1`. Pagination is 1-based; page size is clamped 1–100. Event detail group history is aggregated server-side via `GET /api/events/<id>/group` using the event's exact `webhook_id` (or `-1` when null) plus exact `summary`, not by webhook name; the response contains only aggregate metadata, neighbor ids, histogram buckets, and network value counts, never event lists or payload bodies.
 
 ---
@@ -378,6 +381,7 @@ All UI/API endpoints shall be served on the UI listener and require Home Assista
 | GET | `/api/network/values` | Params `key`, `range`, `webhook`; returns `{key, values:[{value,count}]}` for valid network keys, sorted count desc then value, capped at 50. |
 | GET | `/api/events/<id>` | Full event metadata plus `body_json`, `body_text`, `webhook_name`; 404 if missing. |
 | DELETE | `/api/events/<id>` | Delete only the event with that id; 404 if missing; returns `{ok: true, deleted_id: <id>}`. |
+| PUT | `/api/events/<id>/severity` | Body `{severity}`; trims/lowercases `low`, `medium`, or `high`; any invalid, missing, non-string, or malformed body returns HTTP 400 `severity must be low, medium or high`; missing event with a valid body returns 404 `Event not found`; sets the severity for the event's group `(webhook_key, summary)` and returns `{"ok": true, "webhook_id": ..., "summary": ..., "severity": ...}`. |
 | GET | `/api/events/<id>/group` | Server-side aggregate history for the event's full unfiltered group `(webhook_id or -1, summary)`; 404 if the event is missing. Returns `webhook_id`, `summary`, `total`, `first_seen`, `last_seen`, `older_event_id`/`newer_event_id` (nullable immediate neighbor ids in `received_at DESC, id DESC` list order), `histogram` as `{start, end, buckets: [{start, end, count}]}` (24 equal all-time buckets in epoch milliseconds), and `distribution` as `[{key: <display label>, total, values: [{value, count}]}]` for network keys present on the current event, with values sorted count descending then value ascending. Excludes event lists and payload bodies. |
 | POST | `/api/events/prune/<older_than_days>` | Delete events older than N days (`0..36500`); returns `{ok, deleted, older_than_days}`; 400 if out of range. |
 | POST | `/api/events/prune-range/<start_epoch>/<end_epoch>` | Delete events in `[start,end]` epoch range; 400 if end <= start; returns `{ok, deleted, start, end}`. |
@@ -425,22 +429,23 @@ Tools:
 - Layout max width 1400px; flat cards with subtle borders; compact, fast, Home Assistant palette.
 - Light/dark theme follows the parent Home Assistant theme when embedded. The app runtime shall be the sole parent theme detector (color-scheme/computed background luminance and design-token probing), observing parent theme mutations and falling back to `prefers-color-scheme`; an inline pre-paint script shall only set the initial `data-theme` attribute from `prefers-color-scheme` to avoid a flash before the runtime detector runs and shall not duplicate parent-theme probing. No in-app theme switch.
 - Accessibility: semantic headings/labels, visible focus styles, `aria-live` result announcements, combobox/listbox/search semantics, live-region and alert roles for errors, reduced-motion support, forced-colors focus outlines, touch targets ≥44px on coarse pointers, 16px search input on coarse pointers to avoid iOS zoom.
-- Mobile layout shall reflow without horizontal overflow at ~390px, wrapping search tags/input and restructuring row columns.
+- Mobile layout shall reflow without horizontal overflow at ~390px, wrapping search tags/input and restructuring row columns; group severity occupies its own row above the trend bars on narrow layouts.
 - Data fetching uses TanStack Solid Query with 30s stale time, refetch on focus (window focus + visibility change) and reconnect, retry disabled; busy indicator after ~180ms when refetching with existing data; errors surfaced via toast and retry controls where available.
 
 ### 9.2 Events list view
 
 - Header “Events”; toolbar with search bar and time range select (All time, Last hour, Last 24 hours, Last 7 days, Last 30 days; default Last 7 days). The search bar parses typed tokens client-side into tags and requests the API with free-text `q` and structured `network_filters` per §6.2–§6.3. No Refresh button; Retry appears only on load errors.
-- Group rows show:
+- Group rows show, with header order Event | Severity | Trend | Events | Last seen:
   - type icon/badge (§5.4),
   - summary (overview rows do not show webhook badges; webhook filtering is available through the search bar `webhook:` token and filter picker),
   - subtitle (single line, ellipsis, title tooltip),
+  - severity dropdown between the event identity and trend columns, displaying the current group severity as a compact colored pill with labels Low/Medium/High and values `low`/`medium`/`high` (default `medium`; low green/ok, medium amber/warn, high red/danger). Pill text shall meet WCAG AA contrast of at least 4.5:1 against its background in both light and dark themes at rest and on row hover (`--panel-2`). The control shall be clearly interactive on row hover/focus-within, always usable including touch pointers, have `aria-label` `Severity for <summary>`, not trigger row navigation (stopping click/mousedown propagation and sitting above the row link), and be disabled while a save is pending. Changing it shall call the severity endpoint, show a `Severity set to Low|Medium|High` toast, invalidate/refetch the `groups` queries, and on error show an error toast while keeping the previous value,
   - 24-bucket trend mini-bars with expandable/popover legend showing occurrence buckets and counts,
   - event count badge,
   - relative last-seen time with full timestamp tooltip.
 - Clicking a row navigates to its latest event detail; list preserves scroll position when returning.
 - Panels show table header, loading skeleton, error state with Retry, contextual empty states (§6.3), footer showing `Showing N of M groups` and updating indicator, pagination controls when needed.
-- List updates via server refetch and shows network/JSON/text/PetKit type icons as specified.
+- List updates via server refetch and shows network/JSON/text/PetKit type icons as specified. The loading skeleton includes a severity cell aligned with the severity column.
 
 ### 9.3 Event detail view
 
@@ -486,7 +491,7 @@ Tools:
 - MCP auth shall fail closed and use constant-time token comparison; MCP token creation and rotation shall be serialized and write owner-only files atomically using a unique temporary file in the same directory and replace, so concurrent requests cannot race on a shared temporary path and each returned token is the one persisted.
 - Event payload rendering shall escape untrusted HTML in JSON highlighting and text; no `eval`/raw HTML injection of payload content.
 - Migrations shall never fabricate `body_original`, never overwrite non-null `body_original`, and remain idempotent across restarts.
-- Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server. Event deletion via retention cleanup, pruning, or the single-event delete endpoint shall not leave orphaned group records; group data is derived from remaining events.
+- Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server. Event deletion via retention cleanup, pruning, or the single-event delete endpoint shall not leave orphaned group records or group severity rows; group data is derived from remaining events and stored group severity is removed once no events remain in that group, using indexed event lookups by exact `(webhook_id, summary)` (and `webhook_id IS NULL` for legacy `-1` groups) rather than unindexed expressions.
 - Graceful shutdown shall stop all three HTTP servers and the retention worker on SIGTERM/SIGINT.
 - Event group history aggregates shall be computed server-side with SQL aggregation over the group's events (unfiltered by search/time range); responses shall contain aggregates only, never event lists or payload bodies, and event detail loading shall not fetch unbounded sibling payload pages.
 
@@ -504,6 +509,7 @@ The repository shall include a runnable stdlib test suite covering at minimum:
 - Atomic webhook soft deletion: not-found (including already deleted), last-webhook refusal, deletion preserving event `webhook_id` and display name, deleted webhook exclusion from active lists/counts and token lookup/rotation, schema upgrade adding `deleted_at`, and concurrent deletion leaving exactly one active webhook.
 - Event grouping by `(webhook_id, summary)`, structured network filters (`network_filters` existence/value/case-insensitive substring/multiple filters, invalid JSON/key/shape 400 responses, MCP `"key"`/`"key=value"` parsing including values containing `=` and `ValueError` on invalid keys/items), free-text `q` remaining free text without token parsing, summary/subtitle-only matching with multi-term AND and non-matching of payload body, source IP, content type, and webhook name, event `webhook_id` filtering (positive id, `-1` for null legacy events, omitted for all), group list responses returning all groups with only current group fields, event time-range filtering including `hour`/`1hour` aliases, group history isolation for duplicate webhook names and soft-deleted webhooks, and API/MCP auth.
 - Single-event deletion: `DELETE /api/events/<id>` deletes only that event and returns `{ok: true, deleted_id}`, 404 for a missing event, group history neighbors/totals/histogram stay consistent for remaining occurrences, deleting the latest occurrence updates the group's latest event, deleting the last event removes the group from `/api/groups`, events in other webhook groups with the same summary are untouched, removal is idempotent with a subsequent delete returning 404, and resolve endpoints are absent (404/405).
+- Group severity: `/api/groups` items default to `medium`; `PUT /api/events/<id>/severity` persists `low`/`medium`/`high` (trimmed/lowercased) and returns it in `/api/groups`; invalid, missing, non-string, or malformed bodies (including null, numeric, missing field, missing body, and malformed JSON) return 400 `severity must be low, medium or high` without changing stored severity; missing event returns 404 `Event not found`; severity is isolated across groups sharing a summary on different webhooks or legacy no-webhook events; setting severity through any event in a group applies to the group row; the `group_severities` table is created on fresh and existing databases without data loss and repeated initialization preserves stored severities; orphan severity rows for webhook and legacy `-1` groups are cleaned up on single-event delete, prune by age, prune range, and retention cleanup so a re-created group starts at `medium`; soft-deleted webhooks retain group severity while their events remain.
 - Settings, retention, pruning, and MCP authentication: retention clamping to 7–3650 days, saved-value precedence over app options and environment, validation/save/cleanup behavior of `POST /api/settings`, validation (`400`) and deletion counts for `/api/events/prune/{days}` and `/api/events/prune-range/{start}/{end}`, MCP auth wrapper accepting path-token and Bearer credentials, rejecting missing/wrong credentials with `401`, failing closed when the token file is missing, and invalidating the old token after rotation with owner-only token file permissions.
 - Event group history aggregate endpoint: 404 for missing events, unfiltered total/first/last seen, ordering and neighbor ids including timestamp ties, duplicate-name webhook isolation, soft-deleted webhook attribution, histogram bucket bounds/sums, network distribution labels/order/counts, plain-text/malformed group members, and responses excluding payload bodies and event lists.
 

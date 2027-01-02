@@ -239,6 +239,23 @@ def api_save_settings(payload: SettingsIn) -> dict[str, Any]:
     return {"ok": True, "retention_days": value}
 
 
+@ui_app.put("/api/events/{event_id}/severity")
+async def api_set_event_severity(event_id: int, request: Request) -> dict[str, Any]:
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = None
+    raw = payload.get("severity") if isinstance(payload, dict) else None
+    severity = raw.strip().lower() if isinstance(raw, str) else ""
+    try:
+        result = db.set_group_severity(event_id, severity)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return {"ok": True, **result}
+
+
 class WebhookIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
