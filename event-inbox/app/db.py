@@ -28,15 +28,20 @@ PAGE_SIZE = 50
 
 
 def now_utc() -> str:
-    return _epoch_to_iso(datetime.now(timezone.utc).timestamp())
+    return epoch_to_iso(datetime.now(timezone.utc).timestamp())
 
 
-def _epoch_to_iso(epoch: float) -> str:
+def epoch_to_iso(epoch: float) -> str:
     return (
         datetime.fromtimestamp(epoch, timezone.utc)
         .isoformat(timespec="milliseconds")
         .replace("+00:00", "Z")
     )
+
+
+def _utc_cutoff_iso(days: float = 0, hours: float = 0) -> str:
+    delta = timedelta(days=days, hours=hours)
+    return epoch_to_iso((datetime.now(timezone.utc) - delta).timestamp())
 
 
 def _clamp_days(value: Any, fallback: int = DEFAULT_RETENTION_DAYS) -> int:
@@ -769,15 +774,12 @@ def _event_filters(
     where: list[str] = []
     params: list[Any] = []
 
-    delta = None
+    cutoff = None
     if hours and hours > 0:
-        delta = timedelta(hours=int(hours))
+        cutoff = _utc_cutoff_iso(hours=int(hours))
     elif days and days > 0:
-        delta = timedelta(days=int(days))
-    if delta is not None:
-        cutoff = (
-            datetime.now(timezone.utc) - delta
-        ).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        cutoff = _utc_cutoff_iso(days=int(days))
+    if cutoff is not None:
         where.append("e.received_at >= ?")
         params.append(cutoff)
 
@@ -1124,8 +1126,8 @@ def list_groups(
         "page": page,
         "page_size": page_size,
         "total_pages": total_pages,
-        "histogram_start": _epoch_to_iso(start_epoch),
-        "histogram_end": _epoch_to_iso(end_epoch),
+        "histogram_start": epoch_to_iso(start_epoch),
+        "histogram_end": epoch_to_iso(end_epoch),
         "status": status_value,
         "status_counts": status_counts,
     }
@@ -1430,9 +1432,7 @@ def _prune_orphaned_group_resolutions(conn: sqlite3.Connection) -> int:
 
 
 def delete_events_older_than(days: float) -> int:
-    cutoff = _epoch_to_iso(
-        (datetime.now(timezone.utc) - timedelta(days=days)).timestamp()
-    )
+    cutoff = _utc_cutoff_iso(days=days)
     with _db() as conn:
         cur = conn.execute("DELETE FROM events WHERE received_at < ?", (cutoff,))
         deleted = int(cur.rowcount or 0)
@@ -1441,8 +1441,8 @@ def delete_events_older_than(days: float) -> int:
 
 
 def delete_events_between(start_epoch: float, end_epoch: float) -> int:
-    start = _epoch_to_iso(start_epoch)
-    end = _epoch_to_iso(end_epoch)
+    start = epoch_to_iso(start_epoch)
+    end = epoch_to_iso(end_epoch)
     with _db() as conn:
         cur = conn.execute(
             "DELETE FROM events WHERE received_at >= ? AND received_at <= ?",
@@ -1455,9 +1455,7 @@ def delete_events_between(start_epoch: float, end_epoch: float) -> int:
 
 def cleanup_expired() -> int:
     days = get_retention_days()
-    cutoff = (
-        datetime.now(timezone.utc) - timedelta(days=days)
-    ).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    cutoff = _utc_cutoff_iso(days=days)
     with _db() as conn:
         cur = conn.execute("DELETE FROM events WHERE received_at < ?", (cutoff,))
         deleted = int(cur.rowcount or 0)

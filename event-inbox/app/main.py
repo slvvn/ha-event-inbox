@@ -210,8 +210,8 @@ def api_prune_range(start_epoch: float, end_epoch: float) -> dict[str, Any]:
     return {
         "ok": True,
         "deleted": deleted,
-        "start": db._epoch_to_iso(start_epoch),
-        "end": db._epoch_to_iso(end_epoch),
+        "start": db.epoch_to_iso(start_epoch),
+        "end": db.epoch_to_iso(end_epoch),
     }
 
 
@@ -405,7 +405,6 @@ def _no_signals(_server: uvicorn.Server):
 
 def _use_own_signals(server: uvicorn.Server) -> None:
     """Stop uvicorn from replacing our signal handlers (two servers, one loop)."""
-    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
     server.capture_signals = lambda: _no_signals(server)  # type: ignore[method-assign]
 
 

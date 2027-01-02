@@ -2066,11 +2066,9 @@ function EventsView(props) {
             props.setPage(1);
           }}
         >
-          <option value="all">All time</option>
-          <option value="1h">Last hour</option>
-          <option value="1">Last 24 hours</option>
-          <option value="7">Last 7 days</option>
-          <option value="30">Last 30 days</option>
+          <For each={RANGES}>
+            {(value) => <option value={value}>{RANGE_LABELS[value]}</option>}
+          </For>
         </select>
       </div>
 
