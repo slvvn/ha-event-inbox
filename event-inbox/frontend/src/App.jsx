@@ -69,6 +69,30 @@ function parseSearchState(query) {
   return { status, tags, text: text.replace(/\s+/g, " ").trim() };
 }
 
+function networkFiltersFromTags(tags) {
+  const filters = [];
+  for (const tag of tags || []) {
+    const match = String(tag || "").match(
+      /^network:([a-z0-9_]+)(?:=(?:"([^"]*)"|(.*)))?$/i
+    );
+    if (!match) continue;
+    const key = match[1].toLowerCase();
+    if (!hasNetworkKey(key)) continue;
+    const raw = match[2] !== undefined ? match[2] : match[3];
+    filters.push({ key, value: raw === undefined || raw === "" ? null : raw });
+  }
+  return filters;
+}
+
+function requestStateFromQuery(query) {
+  const parsed = parseSearchState(query);
+  return {
+    q: parsed.text,
+    status: parsed.status,
+    networkFilters: networkFiltersFromTags(parsed.tags),
+  };
+}
+
 function serializeSearchState(status, tags, text) {
   const parts = [];
   if (status !== DEFAULT_STATUS) parts.push(`status:${status}`);
@@ -977,7 +1001,7 @@ function EventsView(props) {
   });
   const queryClient = useQueryClient();
   const [debounced, setDebounced] = createSignal({
-    q: props.query().trim(),
+    ...requestStateFromQuery(props.query()),
     range: props.range(),
     webhook: props.webhook(),
     page: props.page(),
@@ -1115,7 +1139,7 @@ function EventsView(props) {
 
   createEffect(() => {
     const next = {
-      q: props.query().trim(),
+      ...requestStateFromQuery(props.query()),
       range: props.range(),
       webhook: props.webhook(),
       page: props.page(),
@@ -1136,6 +1160,8 @@ function EventsView(props) {
       queryKey: [
         "groups",
         params.q,
+        params.status,
+        JSON.stringify(params.networkFilters),
         params.range,
         params.webhook,
         params.page,
@@ -1143,6 +1169,8 @@ function EventsView(props) {
       queryFn: () =>
         api.groups({
           q: params.q,
+          status: params.status,
+          networkFilters: params.networkFilters,
           range: params.range,
           webhook: params.webhook,
           page: params.page,
@@ -1190,8 +1218,7 @@ function EventsView(props) {
     const count = current.items?.length || 0;
     const total = current.total ?? count;
     const parts = [];
-    const searchText = parseSearchState(query.q).text;
-    if (searchText) parts.push(`"${searchText}"`);
+    if (query.q) parts.push(`"${query.q}"`);
     if (query.webhook) parts.push(`webhook ${query.webhook}`);
     if (current.status === "resolved") parts.push("resolved");
     else if (current.status === "all") parts.push("all statuses");

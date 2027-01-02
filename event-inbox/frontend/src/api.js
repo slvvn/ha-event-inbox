@@ -26,7 +26,7 @@ async function request(path, options = {}) {
   return data;
 }
 
-function eventParams({ q = "", range = "", webhook = "", webhook_id = null, summary = "", page = 1, pageSize = 0, includeBody = false } = {}) {
+function eventParams({ q = "", range = "", webhook = "", webhook_id = null, summary = "", networkFilters = [], status = "", page = 1, pageSize = 0, includeBody = false } = {}) {
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   if (range && range !== "all") params.set("range", range);
@@ -35,6 +35,10 @@ function eventParams({ q = "", range = "", webhook = "", webhook_id = null, summ
     params.set("webhook_id", String(webhook_id));
   }
   if (summary) params.set("summary", summary);
+  if (networkFilters && networkFilters.length) {
+    params.set("network_filters", JSON.stringify(networkFilters));
+  }
+  if (status) params.set("status", status);
   if (page > 1) params.set("page", String(page));
   if (pageSize) params.set("page_size", String(pageSize));
   if (includeBody) params.set("include_body", "1");
@@ -43,7 +47,8 @@ function eventParams({ q = "", range = "", webhook = "", webhook_id = null, summ
 
 export const api = {
   events(options = {}) {
-    const qs = eventParams(options);
+    const { status, ...eventOptions } = options;
+    const qs = eventParams(eventOptions);
     return request("api/events" + (qs ? "?" + qs : ""));
   },
   groups(options = {}) {

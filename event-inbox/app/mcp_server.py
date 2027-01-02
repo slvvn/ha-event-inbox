@@ -9,7 +9,7 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from . import db
+from . import db, extract
 from .version import APP_VERSION
 
 MCP_PORT = int(os.environ.get("MCP_PORT", "8100"))
@@ -28,9 +28,44 @@ mcp = FastMCP(
 )
 
 
+def _parse_network_filter_items(
+    items: list[str] | None,
+) -> list[tuple[str, str | None]]:
+    """Parse structured MCP network filters: "key" or "key=value" strings.
+
+    Values are split on the first "=" and may contain further "=" characters.
+    Raises ValueError for invalid shape or unknown keys.
+    """
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise ValueError("network_filters must be a list of strings")
+    filters: list[tuple[str, str | None]] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError("network_filters must be a list of strings")
+        text = item.strip()
+        if not text:
+            raise ValueError("network_filters items must not be empty")
+        if "=" in text:
+            raw_key, value = text.split("=", 1)
+            if value == "":
+                value = None
+        else:
+            raw_key, value = text, None
+        key = raw_key.strip().lower()
+        if not key:
+            raise ValueError("network_filters items need a field key")
+        if key not in extract.NETWORK_FIELD_BY_KEY:
+            raise ValueError(f"Unknown network filter key: {key}")
+        filters.append((key, value))
+    return filters
+
+
 @mcp.tool()
 async def list_events(
     q: str = "",
+    network_filters: list[str] | None = None,
     range_days: int | None = None,
     range_hours: int | None = None,
     webhook: str | None = None,
@@ -39,16 +74,21 @@ async def list_events(
 ) -> dict[str, Any]:
     """List stored events, newest first.
 
-    q free-text terms match summary and subtitle only (case-insensitive, AND,
-    never payload body, source IP, content type or webhook name). Supports
-    network:<key> and network:<key>=<value> filter tokens (quote values
-    containing spaces). status: filtering is group-level via /api/groups;
-    status tokens are not parsed by this tool.
+    q is free text only: its whitespace-separated terms match summary and
+    subtitle (case-insensitive, AND, never payload body, source IP, content
+    type or webhook name); token syntax such as network: or status: is not
+    parsed from q. network_filters is an optional list of structured filters:
+    "key" matches events whose network field is present and non-empty;
+    "key=value" performs a case-insensitive substring match on the field value
+    (value is split on the first "=" and may contain "="). Supported keys are
+    the canonical network fields; invalid keys or items raise ValueError.
+    status is group-level via /api/groups.
     range_days limits results to the last N days (optional).
     range_hours limits results to the last N hours (optional, takes precedence over range_days).
     webhook filters to events received by that webhook name.
     page is 1-based; page_size is clamped to 1-100.
     """
+    filters = _parse_network_filter_items(network_filters)
     hours = int(range_hours) if range_hours and int(range_hours) > 0 else None
     days = (
         int(range_days)
@@ -61,6 +101,7 @@ async def list_events(
             days=days,
             hours=hours,
             webhook=webhook,
+            network_filters=filters,
             page=max(1, int(page or 1)),
             page_size=max(1, min(100, int(page_size or 50))),
         )

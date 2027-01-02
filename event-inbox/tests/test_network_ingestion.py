@@ -119,14 +119,18 @@ class NetworkIngestionTest(unittest.TestCase):
         summary = groups["items"][0]["summary"]
         self.assertEqual(summary, "UniFi Blocked — Block Policy")
 
-        matches = db.list_events(q="network:action=blocked")
+        matches = db.list_events(network_filters=[("action", "blocked")])
         self.assertEqual([item["id"] for item in matches["items"]], [event_id])
-        misses = db.list_events(q="network:action=allowed")
+        misses = db.list_events(network_filters=[("action", "allowed")])
         self.assertEqual(misses["items"], [])
 
-        group_matches = db.list_groups(q="network:policy=\"Block Policy\"")
+        group_matches = db.list_groups(
+            network_filters=[("policy", "Block Policy")]
+        )
         self.assertEqual(group_matches["total"], 1)
         self.assertEqual(group_matches["items"][0]["summary"], summary)
+        with self.assertRaises(ValueError):
+            db.list_events(network_filters=[("bogus", None)])
 
         self.assertEqual(
             db.network_values("source_zone"), [{"value": "LAN", "count": 1}]

@@ -337,16 +337,14 @@ Event list rows shall classify groups by latest matching event in this priority:
   - Default status filter is `unresolved`; `resolved` shows only resolved groups; `all` shows both.
   - Responses include `status` and `status_counts: {unresolved, resolved}` over all groups matching non-status filters.
 
-### 6.2 Search language
+### 6.2 Search and filtering
 
-The query string `q` shall support the tokens below. `status:` tokens shall apply to group listing (`GET /api/groups`) and the UI group search only; event-level listing (`GET /api/events`, MCP `list_events`) shall not interpret `status:` tokens (they remain free text there) and shall apply `network:` tokens plus free text.
+Free-text search and structured filters shall be separate backend inputs. The backend (`GET /api/events`, `GET /api/groups`, and MCP `list_events`) shall treat `q` as free text only and shall not parse `status:`, `network:`, or any other filter token syntax from it. Token syntax is UI input sugar parsed only by the frontend (§6.3).
 
-- `status:unresolved`, `status:resolved`, `status:all` — group status token for `GET /api/groups` and the UI group search; stripped from free text; last valid token wins; default when absent is `unresolved`. Not parsed by event-level list endpoints.
-- `network:<key>` — matches events whose `body_json.network.<key>` is present and non-empty.
-- `network:<key>=<value>` or `network:<key>="<quoted value>"` — case-insensitive substring match of stringified network field value against `value`.
-  - Supported keys are the 19 predefined keys from §5.2.
-  - Invalid/unknown keys are ignored by the backend parser and remain free text; the UI validates and rejects unknown keys/dangling tokens before committing.
-- Free text: remaining whitespace-separated terms; each term must match (AND, case-insensitive substring, SQL LIKE with `%`/`_` escaped) either `summary` or `subtitle`. Free text shall not search payload body, source IP, content type, or webhook name.
+- Free text `q`: whitespace-separated terms; each term must match (AND, case-insensitive substring, SQL LIKE with `%`/`_` escaped) either `summary` or `subtitle`. Free text shall not search payload body, source IP, content type, or webhook name.
+- Structured network filters: `GET /api/events` and `GET /api/groups` accept an optional `network_filters` query parameter whose value is a JSON array of objects `{"key": "<canonical network key>", "value": <string|null>}`. An omitted, `null`, or empty `value` means existence. Each key shall be one of the 19 predefined keys from §5.2 (compared case-insensitively and normalized to lowercase). `value: null` matches events whose `body_json.network.<key>` is present and non-empty; a non-empty string performs a case-insensitive substring match of the stringified network field value. Multiple filters combine with AND. Invalid JSON, unknown keys, or invalid item shapes return HTTP `400`.
+- MCP `list_events` accepts an optional `network_filters` list of strings where each item is `"key"` (existence) or `"key=value"` (split on the first `=`, so values may contain `=`; an empty value means existence). Keys are validated against the canonical §5.2 table; invalid keys or items raise `ValueError`.
+- Group status filter: `GET /api/groups` accepts `status=unresolved|resolved|all` (default `unresolved`); invalid values return HTTP `400`. Status is never parsed from `q`.
 - Webhook filtering is a separate exact case-insensitive name match; `summary` filtering is an exact match for internal group loading. Event-level listing also supports exact `webhook_id` filtering: a positive id selects events attributed to that webhook (including a deleted webhook), `-1` selects legacy events with no webhook (`webhook_id IS NULL`), and omission applies no webhook-id filter.
 
 Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates legacy aliases `hour`/`1hour` for one hour. Range filters on `received_at >= cutoff`.
@@ -354,6 +352,7 @@ Time ranges: `all`, `1h`, `1`, `7` (default in UI), `30`; API also tolerates leg
 ### 6.3 UI search interaction
 
 - The search bar shall contain filter tags/pills plus a free-text input:
+- The UI shall be the sole parser of typed filter tokens. It shall derive API request state from the parsed query: free-text `q` (without tags), structured `network_filters` as `{key, value|null}` objects from network tags, and `status` for group queries. The URL `q` parameter may continue to serialize status/network tags plus free text.
   - `status:<value>` tag unless status is `all`; default `unresolved` visible as a tag.
   - One removable tag per network key, rendered as key/value.
   - Webhook filter tag with deterministic identity color and webhook name; clicking opens the webhook picker.
@@ -387,8 +386,8 @@ All UI/API endpoints shall be served on the UI listener and require Home Assista
 |---|---|---|
 | GET | `/` and SPA routes (`/events/<id>`, `/settings`, etc.) | Serve the SPA with base href from `X-Ingress-Path`; API/assets paths are never SPA fallbacks. Unknown `/api/...` and `/assets/...` return 404. |
 | GET | `/healthz` | `{"ok": true}` (also on intake listener). |
-| GET | `/api/events` | Params `q`, `range`, `webhook`, `webhook_id` (positive id, `-1` = events with null `webhook_id`, omitted = all), `summary`, `page`, `page_size`, `include_body`; see §6.4. |
-| GET | `/api/groups` | Params `q`, `range`, `webhook`, `status` (default unresolved; validates `unresolved|resolved|all`), `page`, `page_size`; see §6.4. |
+| GET | `/api/events` | Params `q` (free text only; no token parsing), `range`, `webhook`, `webhook_id` (positive id, `-1` = events with null `webhook_id`, omitted = all), `summary`, `network_filters` (JSON array of `{"key": str, "value": str|null}`; invalid JSON/key/shape returns 400), `page`, `page_size`, `include_body`; see §6.2 and §6.4. |
+| GET | `/api/groups` | Params `q` (free text only; no token parsing), `range`, `webhook`, `status` (default unresolved; validates `unresolved|resolved|all`), `network_filters` (same JSON shape as `/api/events`; invalid returns 400), `page`, `page_size`; see §6.2 and §6.4. |
 | GET | `/api/network/fields` | Returns `{"fields":[{"key": <key>, "label": <label>}, ...]}` for the 19 predefined network fields in canonical §5.2 order. |
 | GET | `/api/network/values` | Params `key`, `range`, `webhook`; returns `{key, values:[{value,count}]}` for valid network keys, sorted count desc then value, capped at 50. |
 | GET | `/api/events/<id>` | Full event metadata plus `body_json`, `body_text`, `webhook_name`; 404 if missing. |
@@ -422,7 +421,7 @@ Authentication:
 
 Tools:
 
-- `list_events(q="", range_days=None, range_hours=None, webhook=None, page=1, page_size=50)` — newest first, 1-based page, page_size clamped 1–100, range_hours takes precedence, webhook exact name filter; `q` searches summary and subtitle only per §6.2 and supports `network:` tokens but not `status:` tokens (status filtering is group-level via `/api/groups`).
+- `list_events(q="", network_filters=None, range_days=None, range_hours=None, webhook=None, page=1, page_size=50)` — newest first, 1-based page, page_size clamped 1–100, range_hours takes precedence, webhook exact name filter; `q` is free text searching summary and subtitle only per §6.2 (no token parsing); `network_filters` is an optional list of `"key"` (existence) or `"key=value"` (split once, value may contain `=`) strings validated against canonical network keys, with invalid items raising `ValueError`; status filtering is group-level via `/api/groups`.
 - `get_event(event_id)` — returns full event or raises `ValueError("Event <id> not found")`.
 - `list_webhooks()` — returns `{webhooks: [...]}`.
 - `create_webhook(name)` — trims; raises for empty or >80 chars.
@@ -446,7 +445,7 @@ Tools:
 
 ### 9.2 Events list view
 
-- Header “Events”; toolbar with search bar and time range select (All time, Last hour, Last 24 hours, Last 7 days, Last 30 days; default Last 7 days). No Refresh button; Retry appears only on load errors.
+- Header “Events”; toolbar with search bar and time range select (All time, Last hour, Last 24 hours, Last 7 days, Last 30 days; default Last 7 days). The search bar parses typed tokens client-side into tags and requests the API with free-text `q`, structured `network_filters`, and group `status` per §6.2–§6.3. No Refresh button; Retry appears only on load errors.
 - Group rows show:
   - type icon/badge (§5.4),
   - summary, webhook tag (click toggles webhook filter; deterministic color by name/id; pressed state), resolved tag when resolved,
@@ -522,7 +521,7 @@ The repository shall include a runnable stdlib test suite covering at minimum:
 - Payload preservation during migration: original body in `body_original`, severity and all sender fields retained, legacy plain-text/non-object handling, idempotent repeated initialization, no fabrication on already-migrated databases, immediate migration marker initialization and scan skipping on an empty `events` table, payload-before-summary migration ordering with standalone summary migration when the current versioned summary marker is missing (including databases with older summary markers already set), and grouped lookup `events(webhook_id, summary)` index creation on fresh and existing databases. Summary-layer priority tests shall cover source/client and destination fallbacks within the network, parameters, and top-level layers.
 - Schema cleanup migration: a legacy `events.group_key` column/index is removed on startup without altering stored event rows and remaining idempotent across restarts.
 - Atomic webhook soft deletion: not-found (including already deleted), last-webhook refusal, deletion preserving event `webhook_id` and display name, deleted webhook exclusion from active lists/counts and token lookup/rotation, schema upgrade adding `deleted_at`, and concurrent deletion leaving exactly one active webhook.
-- Event grouping by `(webhook_id, summary)`, search tokens (`status:`, `network:` existence/value/quoted value/unknown-key handling), free-text summary/subtitle-only matching with multi-term AND and non-matching of payload body, source IP, content type, and webhook name, event `webhook_id` filtering (positive id, `-1` for null legacy events, omitted for all), group status tokens and `status_counts`, `/api/groups` status validation, event time-range filtering including `hour`/`1hour` aliases, group history isolation for duplicate webhook names and soft-deleted webhooks, resolve/unresolve/reopen behavior (including `resolved_upto`), and API/MCP auth.
+- Event grouping by `(webhook_id, summary)`, structured network filters (`network_filters` existence/value/case-insensitive substring/multiple filters, invalid JSON/key/shape 400 responses, MCP `"key"`/`"key=value"` parsing including values containing `=` and `ValueError` on invalid keys/items), free-text `q` remaining free text without token parsing, summary/subtitle-only matching with multi-term AND and non-matching of payload body, source IP, content type, and webhook name, event `webhook_id` filtering (positive id, `-1` for null legacy events, omitted for all), group `status` parameter and `status_counts`, `/api/groups` status validation, event time-range filtering including `hour`/`1hour` aliases, group history isolation for duplicate webhook names and soft-deleted webhooks, resolve/unresolve/reopen behavior (including `resolved_upto`), and API/MCP auth.
 - Settings, retention, pruning, and MCP authentication: retention clamping to 7–3650 days, saved-value precedence over app options and environment, validation/save/cleanup behavior of `POST /api/settings`, validation (`400`) and deletion counts for `/api/events/prune/{days}` and `/api/events/prune-range/{start}/{end}`, MCP auth wrapper accepting path-token and Bearer credentials, rejecting missing/wrong credentials with `401`, failing closed when the token file is missing, and invalidating the old token after rotation with owner-only token file permissions.
 - Event group history aggregate endpoint: 404 for missing events, unfiltered total/first/last seen, ordering and neighbor ids including timestamp ties, duplicate-name webhook isolation, soft-deleted webhook attribution, histogram bucket bounds/sums, network distribution labels/order/counts, plain-text/malformed group members, and responses excluding payload bodies and event lists.
 

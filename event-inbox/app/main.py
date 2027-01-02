@@ -86,6 +86,13 @@ def _parse_range(value: str | None) -> tuple[int | None, int | None]:
     return days, hours
 
 
+def _network_filters_param(raw: str | None) -> list[tuple[str, str | None]]:
+    try:
+        return db.parse_network_filters(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @ui_app.get("/api/events")
 def api_events(
     q: str = "",
@@ -93,11 +100,13 @@ def api_events(
     webhook: str | None = None,
     webhook_id: int | None = None,
     summary: str | None = None,
+    network_filters: str | None = None,
     page: int = 1,
     page_size: int = 50,
     include_body: bool = False,
 ) -> dict[str, Any]:
     days, hours = _parse_range(range)
+    filters = _network_filters_param(network_filters)
     return db.list_events(
         q=q,
         days=days,
@@ -105,6 +114,7 @@ def api_events(
         webhook=webhook,
         summary=summary,
         webhook_id=webhook_id,
+        network_filters=filters,
         page=max(1, page),
         page_size=max(1, min(100, page_size)),
         include_body=include_body,
@@ -117,6 +127,7 @@ def api_groups(
     range: str | None = None,
     webhook: str | None = None,
     status: str | None = None,
+    network_filters: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> dict[str, Any]:
@@ -126,12 +137,14 @@ def api_groups(
             status_code=400, detail="status must be unresolved, resolved or all"
         )
     days, hours = _parse_range(range)
+    filters = _network_filters_param(network_filters)
     return db.list_groups(
         q=q,
         days=days,
         hours=hours,
         webhook=webhook,
         status=status_value,
+        network_filters=filters,
         page=max(1, page),
         page_size=max(1, min(100, page_size)),
     )

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
 import sqlite3
 import tempfile
@@ -702,33 +701,53 @@ def _escape_like(value: str) -> str:
 
 
 _NETWORK_FILTER_KEYS = set(extract.NETWORK_FIELD_KEYS)
-_NETWORK_TOKEN_RE = re.compile(
-    r'(?<!\S)network:([A-Za-z0-9_]+)(?:=(?:"([^"]*)"|(\S*)))?(?=\s|$)',
-    re.IGNORECASE,
-)
 
 
-def _extract_network_filters(q: str) -> tuple[list[tuple[str, str | None]], str]:
-    """Pull `network:key=value` tokens out of free-text search."""
-    text = q or ""
-    filters: list[tuple[str, str | None]] = []
-    kept: list[str] = []
-    last = 0
-    for match in _NETWORK_TOKEN_RE.finditer(text):
-        key = match.group(1).lower()
+def validate_network_filters(filters: Any) -> list[tuple[str, str | None]]:
+    """Validate structured network filters from JSON.
+
+    Accepts a list of objects shaped like {"key": str, "value": str | null}
+    (omitted value means existence) and returns (key, value) tuples. Raises
+    ValueError on invalid shape or unknown keys.
+    """
+    if filters is None:
+        return []
+    if not isinstance(filters, list):
+        raise ValueError("network_filters must be a JSON array")
+    result: list[tuple[str, str | None]] = []
+    for item in filters:
+        if not isinstance(item, dict):
+            raise ValueError(
+                "each network filter must be an object with key and value"
+            )
+        if "key" not in item or set(item) - {"key", "value"}:
+            raise ValueError(
+                "each network filter must be an object with key and value"
+            )
+        key = item.get("key")
+        value = item.get("value")
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("network filter key must be a non-empty string")
+        key = key.strip().lower()
         if key not in _NETWORK_FILTER_KEYS:
-            continue
-        has_eq = "=" in match.group(0)
-        value = match.group(2) if match.group(2) is not None else match.group(3)
-        if not has_eq or not value:
+            raise ValueError(f"Unknown network filter key: {key}")
+        if value is not None and not isinstance(value, str):
+            raise ValueError("network filter value must be a string or null")
+        if value == "":
             value = None
-        filters.append((key, value))
-        kept.append(text[last : match.start()])
-        last = match.end()
-    if not filters:
-        return [], text.strip()
-    kept.append(text[last:])
-    return filters, " ".join("".join(kept).split())
+        result.append((key, value))
+    return result
+
+
+def parse_network_filters(raw: str | None) -> list[tuple[str, str | None]]:
+    """Parse the JSON network_filters query parameter into filter tuples."""
+    if raw is None or not raw.strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+    except Exception as exc:
+        raise ValueError("network_filters must be valid JSON") from exc
+    return validate_network_filters(parsed)
 
 
 def _network_expr(key: str) -> str:
@@ -745,6 +764,7 @@ def _event_filters(
     webhook: str | None = None,
     summary: str | None = None,
     webhook_id: int | None = None,
+    network_filters: list[tuple[str, str | None]] | None = None,
 ) -> tuple[str, list[Any]]:
     where: list[str] = []
     params: list[Any] = []
@@ -778,8 +798,9 @@ def _event_filters(
         where.append("e.summary = ?")
         params.append(title)
 
-    network_filters, query_text = _extract_network_filters((q or "").strip())
-    for key, value in network_filters:
+    for key, value in network_filters or []:
+        if key not in _NETWORK_FILTER_KEYS:
+            raise ValueError(f"Unknown network filter key: {key}")
         expr = _network_expr(key)
         if value is None:
             where.append(f"({expr} IS NOT NULL AND CAST({expr} AS TEXT) != '')")
@@ -787,9 +808,9 @@ def _event_filters(
             where.append(
                 f"lower(CAST({expr} AS TEXT)) LIKE ? ESCAPE '\\'"
             )
-            params.append("%" + _escape_like(value.lower()) + "%")
+            params.append("%" + _escape_like(str(value).lower()) + "%")
 
-    query = query_text.lower()
+    query = (q or "").strip().lower()
     if query:
         clause = (
             "(lower(e.summary) LIKE ? ESCAPE '\\' "
@@ -813,11 +834,12 @@ def list_events(
     summary: str | None = None,
     webhook_id: int | None = None,
     include_body: bool = False,
+    network_filters: list[tuple[str, str | None]] | None = None,
 ) -> dict[str, Any]:
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
     where_sql, params = _event_filters(
-        q, days, hours, webhook, summary, webhook_id
+        q, days, hours, webhook, summary, webhook_id, network_filters
     )
     from_sql = (
         "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
@@ -916,32 +938,7 @@ def set_group_resolved(event_id: int, resolved: bool = True) -> dict[str, Any] |
     }
 
 
-_STATUS_TOKEN_RE = re.compile(r"(?<!\S)status:([a-z]+)(?=\s|$)", re.IGNORECASE)
 _STATUS_VALUES = {"unresolved", "resolved", "all"}
-
-
-def _extract_status_filter(
-    q: str, fallback: str | None = None
-) -> tuple[str, str]:
-    text = q or ""
-    status_value = (fallback or "unresolved").strip().lower()
-    if status_value not in _STATUS_VALUES:
-        status_value = "unresolved"
-    matched = False
-    kept: list[str] = []
-    last = 0
-    for match in _STATUS_TOKEN_RE.finditer(text):
-        value = match.group(1).lower()
-        if value not in _STATUS_VALUES:
-            continue
-        matched = True
-        status_value = value
-        kept.append(text[last : match.start()])
-        last = match.end()
-    if not matched:
-        return status_value, text.strip()
-    kept.append(text[last:])
-    return status_value, " ".join("".join(kept).split())
 
 
 def list_groups(
@@ -952,11 +949,16 @@ def list_groups(
     page_size: int = PAGE_SIZE,
     webhook: str | None = None,
     status: str | None = None,
+    network_filters: list[tuple[str, str | None]] | None = None,
 ) -> dict[str, Any]:
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or PAGE_SIZE)))
-    status_value, query_text = _extract_status_filter(q, status)
-    where_sql, params = _event_filters(query_text, days, hours, webhook)
+    status_value = (status or "unresolved").strip().lower()
+    if status_value not in _STATUS_VALUES:
+        status_value = "unresolved"
+    where_sql, params = _event_filters(
+        q, days, hours, webhook, network_filters=network_filters
+    )
     from_sql = (
         "FROM events e LEFT JOIN webhooks w ON w.id = e.webhook_id"
     )

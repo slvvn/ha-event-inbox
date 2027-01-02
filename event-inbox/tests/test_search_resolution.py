@@ -1,7 +1,8 @@
-"""Tests for grouping, search language, status filters, resolution and ranges."""
+"""Tests for grouping, structured search filters, status filters, resolution and ranges."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -19,7 +20,7 @@ os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="event-inbox-test-"))
 
 from fastapi.testclient import TestClient
 
-from app import db, main
+from app import db, main, mcp_server
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -140,7 +141,7 @@ class SearchResolutionTest(unittest.TestCase):
         ).json()
         self.assertEqual(groups["total"], 0)
 
-    def test_network_tokens_existence_value_and_quotes(self) -> None:
+    def test_structured_network_filters_and_free_text_only(self) -> None:
         first = self._insert(
             {
                 "name": "NetA",
@@ -162,33 +163,133 @@ class SearchResolutionTest(unittest.TestCase):
             {"name": "network:bogus", "message": "literal free text"}
         )
 
-        def ids(q: str) -> list[int]:
-            response = self.client.get("/api/events", params={"q": q})
+        def ids(filters, q: str = "") -> list[int]:
+            params = {}
+            if q:
+                params["q"] = q
+            if filters is not None:
+                params["network_filters"] = json.dumps(filters)
+            response = self.client.get("/api/events", params=params)
             self.assertEqual(response.status_code, 200)
             return [item["id"] for item in response.json()["items"]]
 
-        self.assertEqual(ids("network:action"), [second, first])
-        self.assertEqual(ids("network:action=block"), [first])
-        self.assertEqual(ids("network:action=ALLOWED"), [second])
-        self.assertEqual(ids("network:source=\"living room\""), [first])
-        self.assertEqual(ids("network:protocol=TCP"), [first])
-        # Unknown network keys are ignored and remain free text.
-        self.assertEqual(ids("network:bogus"), [literal])
-        # Valid network keys filter on payload fields, not free text.
-        self.assertEqual(ids("network:destination"), [])
-        self.assertEqual(ids("network:destination_domain"), [])
+        self.assertEqual(ids([{"key": "action", "value": None}]), [second, first])
+        self.assertEqual(ids([{"key": "action"}]), [second, first])
+        self.assertEqual(ids([{"key": "action", "value": ""}]), [second, first])
+        self.assertEqual(ids([{"key": "action", "value": "block"}]), [first])
+        self.assertEqual(ids([{"key": "action", "value": "ALLOWED"}]), [second])
+        self.assertEqual(ids([{"key": "source", "value": "living room"}]), [first])
+        self.assertEqual(ids([{"key": "protocol", "value": "TCP"}]), [first])
         self.assertEqual(
-            ids("network:destination_domain=example.com"), []
+            ids([
+                {"key": "action", "value": "blocked"},
+                {"key": "protocol", "value": "TCP"},
+            ]),
+            [first],
+        )
+        # Free text q is not tokenized by the backend; network: syntax stays text.
+        self.assertEqual(ids(None, q="network:action=block"), [])
+        self.assertEqual(ids(None, q="network:bogus"), [literal])
+        # Valid network keys filter on payload fields, not free text.
+        self.assertEqual(ids([{"key": "destination", "value": None}]), [])
+        self.assertEqual(ids([{"key": "destination_domain", "value": None}]), [])
+        self.assertEqual(
+            ids([{"key": "destination_domain", "value": "example.com"}]), []
         )
 
         groups = self.client.get(
-            "/api/groups", params={"q": "network:action=blocked"}
+            "/api/groups",
+            params={
+                "network_filters": json.dumps(
+                    [{"key": "action", "value": "blocked"}]
+                )
+            },
         )
         self.assertEqual(groups.status_code, 200)
         items = groups.json()["items"]
         self.assertEqual([item["summary"] for item in items], ["NetA"])
+        self.assertEqual(items[0]["latest_event_id"], first)
+        self.assertNotEqual(items[0]["latest_event_id"], second)
 
-    def test_status_tokens_default_resolved_all_and_validation(self) -> None:
+    def test_invalid_network_filters_return_400(self) -> None:
+        valid_key = json.dumps([{"key": "action", "value": "blocked"}])
+        for path in ("/api/events", "/api/groups"):
+            self.assertEqual(
+                self.client.get(path, params={"network_filters": valid_key}).status_code,
+                200,
+            )
+        invalid_values = (
+            "not json",
+            "{}",
+            json.dumps("action=blocked"),
+            json.dumps(["action=blocked"]),
+            json.dumps([{"key": "bogus", "value": None}]),
+            json.dumps([{"key": "ACTION_BOGUS"}]),
+            json.dumps([{"key": "action", "value": 5}]),
+            json.dumps([{"key": "action", "value": None, "extra": 1}]),
+            json.dumps([{"value": "blocked"}]),
+            json.dumps([{"key": ""}]),
+        )
+        for raw in invalid_values:
+            for path in ("/api/events", "/api/groups"):
+                response = self.client.get(path, params={"network_filters": raw})
+                self.assertEqual(
+                    response.status_code, 400, f"{path} {raw}: {response.text}"
+                )
+        self.assertEqual(
+            self.client.get(
+                "/api/groups",
+                params={
+                    "network_filters": json.dumps([{"key": "bogus"}]),
+                    "status": "all",
+                },
+            ).status_code,
+            400,
+        )
+
+    def test_mcp_structured_network_filters_and_validation(self) -> None:
+        webhook_id = int(self.default["id"])
+        blocked = self._insert(
+            {
+                "name": "McpNetA",
+                "network": {"action": "blocked", "source": "A=B"},
+            },
+            webhook_id=webhook_id,
+        )
+        allowed = self._insert(
+            {
+                "name": "McpNetB",
+                "network": {"action": "allowed", "source": "Office PC"},
+            },
+            webhook_id=webhook_id,
+        )
+
+        def run(filters=None, q: str = "") -> list[int]:
+            result = asyncio.run(
+                mcp_server.list_events(q=q, network_filters=filters)
+            )
+            return [item["id"] for item in result["items"]]
+
+        self.assertEqual(run(["action=blocked"]), [blocked])
+        self.assertEqual(run(["action"]), [allowed, blocked])
+        self.assertEqual(run(["source=A=B"]), [blocked])
+        self.assertEqual(run(["action=blocked", "source=a=b"]), [blocked])
+        # q is free text only for MCP as well.
+        self.assertEqual(run(q="network:action=blocked"), [])
+        self.assertEqual(run(["action=blocked"], q="McpNetA"), [blocked])
+        self.assertEqual(run(["action=blocked"], q="McpNetB"), [])
+        for bad_filters in (
+            ["bogus"],
+            ["action=blocked", "nope=x"],
+            ["=blocked"],
+            [""],
+            [123],
+            "action=blocked",
+        ):
+            with self.assertRaises(ValueError):
+                run(bad_filters)
+
+    def test_status_filter_default_resolved_all_and_validation(self) -> None:
         group_a = self._insert({"name": "GroupA"})
         self._insert({"name": "GroupA"})
         self._insert({"name": "GroupB"})
@@ -228,23 +329,12 @@ class SearchResolutionTest(unittest.TestCase):
             all_resp["status_counts"], {"unresolved": 1, "resolved": 1}
         )
 
-        token_resp = self.client.get(
+        # status: syntax in q is free text, not a backend status token.
+        token_text = self.client.get(
             "/api/groups", params={"q": "status:resolved"}
         ).json()
-        self.assertEqual(token_resp["status"], "resolved")
-        self.assertEqual(
-            [item["summary"] for item in token_resp["items"]], ["GroupA"]
-        )
-
-        # Last valid status token wins.
-        last_wins = self.client.get(
-            "/api/groups", params={"q": "status:resolved status:all"}
-        ).json()
-        self.assertEqual(last_wins["status"], "all")
-        self.assertEqual(
-            sorted(item["summary"] for item in last_wins["items"]),
-            ["GroupA", "GroupB"],
-        )
+        self.assertEqual(token_text["status"], "unresolved")
+        self.assertEqual(token_text["total"], 0)
 
         invalid = self.client.get("/api/groups", params={"status": "bogus"})
         self.assertEqual(invalid.status_code, 400)
@@ -324,9 +414,10 @@ class SearchResolutionTest(unittest.TestCase):
         self.assertEqual(resolved.status_code, 200)
         self.assertEqual(resolved.json()["resolved_upto"], older)
 
+        allowed_filter = json.dumps([{"key": "action", "value": "allowed"}])
         before = self.client.get(
             "/api/groups",
-            params={"q": "network:action=allowed", "status": "all"},
+            params={"network_filters": allowed_filter, "status": "all"},
         )
         self.assertEqual(before.status_code, 200)
         before_data = before.json()
@@ -346,7 +437,7 @@ class SearchResolutionTest(unittest.TestCase):
 
         filtered_all = self.client.get(
             "/api/groups",
-            params={"q": "network:action=allowed", "status": "all"},
+            params={"network_filters": allowed_filter, "status": "all"},
         )
         self.assertEqual(filtered_all.status_code, 200)
         all_data = filtered_all.json()
@@ -362,7 +453,7 @@ class SearchResolutionTest(unittest.TestCase):
         )
 
         filtered_unresolved = self.client.get(
-            "/api/groups", params={"q": "network:action=allowed"}
+            "/api/groups", params={"network_filters": allowed_filter}
         )
         self.assertEqual(filtered_unresolved.status_code, 200)
         unresolved_data = filtered_unresolved.json()
@@ -378,7 +469,7 @@ class SearchResolutionTest(unittest.TestCase):
 
         filtered_resolved = self.client.get(
             "/api/groups",
-            params={"q": "network:action=allowed", "status": "resolved"},
+            params={"network_filters": allowed_filter, "status": "resolved"},
         )
         self.assertEqual(filtered_resolved.status_code, 200)
         self.assertEqual(filtered_resolved.json()["total"], 0)
