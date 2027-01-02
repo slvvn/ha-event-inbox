@@ -156,7 +156,7 @@ Indexes shall exist for event `received_at DESC`, grouped lookup by `webhook_id`
   - Missing `network` objects shall be backfilled from `parameters` for legacy rows without overwriting existing values.
 - Existing databases shall gain missing schema columns, including `webhooks.deleted_at`, through idempotent `ALTER TABLE` upgrades on startup, and shall drop obsolete schema elements such as a legacy `events.group_key` column and its index without altering stored event rows.
 - Deleting a webhook shall only set `webhooks.deleted_at`; events shall retain their `webhook_id`, and event/group queries shall continue to resolve the deleted webhook's name for display and attribution.
-- Retention deletion shall remove expired events; it need not rewrite `group_resolutions`.
+- Deleting events (retention cleanup, pruning by age, or range pruning) shall also delete `group_resolutions` rows whose `(webhook_key, summary)` group has no remaining events; resolutions for groups that still have events shall be preserved.
 
 ---
 
@@ -497,7 +497,7 @@ Tools:
 - MCP auth shall fail closed and use constant-time token comparison; MCP token rotation shall write owner-only files atomically (temp file + replace).
 - Event payload rendering shall escape untrusted HTML in JSON highlighting and text; no `eval`/raw HTML injection of payload content.
 - Migrations shall never fabricate `body_original`, never overwrite non-null `body_original`, and remain idempotent across restarts.
-- Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server.
+- Retention cleanup shall run on startup, hourly, and after saving retention; failures are logged without crashing the server. Event deletion via retention cleanup or pruning shall remove orphaned group resolutions for groups with no remaining events while preserving unrelated resolutions.
 - Graceful shutdown shall stop all three HTTP servers and the retention worker on SIGTERM/SIGINT.
 - Group resolution is keyed by stable `(webhook_id or -1, summary)` and per group, not per event; new occurrences automatically reopen resolved groups.
 - Event group history aggregates shall be computed server-side with SQL aggregation over the group's events (unfiltered by search/status/time range); responses shall contain aggregates only, never event lists or payload bodies, and event detail loading shall not fetch unbounded sibling payload pages.

@@ -1411,13 +1411,29 @@ def get_event_group(event_id: int) -> dict[str, Any] | None:
     }
 
 
+def _prune_orphaned_group_resolutions(conn: sqlite3.Connection) -> int:
+    cur = conn.execute(
+        """
+        DELETE FROM group_resolutions
+        WHERE NOT EXISTS (
+            SELECT 1 FROM events e
+            WHERE COALESCE(e.webhook_id, -1) = group_resolutions.webhook_key
+              AND e.summary = group_resolutions.summary
+        )
+        """
+    )
+    return int(cur.rowcount or 0)
+
+
 def delete_events_older_than(days: float) -> int:
     cutoff = _epoch_to_iso(
         (datetime.now(timezone.utc) - timedelta(days=days)).timestamp()
     )
     with _db() as conn:
         cur = conn.execute("DELETE FROM events WHERE received_at < ?", (cutoff,))
-        return int(cur.rowcount or 0)
+        deleted = int(cur.rowcount or 0)
+        _prune_orphaned_group_resolutions(conn)
+        return deleted
 
 
 def delete_events_between(start_epoch: float, end_epoch: float) -> int:
@@ -1428,7 +1444,9 @@ def delete_events_between(start_epoch: float, end_epoch: float) -> int:
             "DELETE FROM events WHERE received_at >= ? AND received_at <= ?",
             (start, end),
         )
-        return int(cur.rowcount or 0)
+        deleted = int(cur.rowcount or 0)
+        _prune_orphaned_group_resolutions(conn)
+        return deleted
 
 
 def cleanup_expired() -> int:
@@ -1439,6 +1457,7 @@ def cleanup_expired() -> int:
     with _db() as conn:
         cur = conn.execute("DELETE FROM events WHERE received_at < ?", (cutoff,))
         deleted = int(cur.rowcount or 0)
+        _prune_orphaned_group_resolutions(conn)
     return deleted
 
 
