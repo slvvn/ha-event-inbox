@@ -21,6 +21,7 @@ import {
   fmtShortDate,
   highlightJson,
   kindOf,
+  NETWORK_FIELD_DEFS,
   prettyText,
   relTime,
   watchThemeChanges,
@@ -37,6 +38,33 @@ const RANGE_LABELS = {
   "30": "Last 30 days",
 };
 const RECENT_SEARCH_KEY = "event-monitor:recent-searches";
+const NETWORK_KEYS = new Set(NETWORK_FIELD_DEFS.map(([key]) => key));
+
+function validateNetworkTokens(value) {
+  const re = /(?:^|\s)network:/gi;
+  let match;
+  while ((match = re.exec(value))) {
+    const start = match.index + match[0].length;
+    const rest = value.slice(start);
+    const keyMatch = rest.match(/^([A-Za-z0-9_]*)/);
+    const key = keyMatch ? keyMatch[1] : "";
+    if (!key) return 'Choose a network field after "network:"';
+    if (!NETWORK_KEYS.has(key.toLowerCase())) {
+      return `Unknown network field "${key}"`;
+    }
+    const afterKey = rest.slice(key.length);
+    if (afterKey.startsWith("=")) {
+      const raw = afterKey.slice(1);
+      if (raw.startsWith('"')) {
+        const close = raw.indexOf('"', 1);
+        if (close < 0) return "Close the network value with a quote";
+      }
+    } else if (afterKey && !/^\s/.test(afterKey)) {
+      return `Unknown network field "${key}${afterKey.slice(0, 1)}"`;
+    }
+  }
+  return "";
+}
 
 function rangeLabel(value) {
   return RANGE_LABELS[value] || value;
@@ -204,6 +232,40 @@ function buildSearchAutocomplete(
   }
   const colon = fragment.indexOf(":");
   const key = fragment.slice(0, colon).toLowerCase();
+  if (key === "network") {
+    const val = fragment.slice(colon + 1);
+    if (val.includes("=")) {
+      return { open: false, items: [] };
+    }
+    const q = val.toLowerCase();
+    const score = (name) => {
+      if (!q) return 2;
+      if (name.startsWith(q)) return 0;
+      return name.includes(q) ? 1 : -1;
+    };
+    const list = NETWORK_FIELD_DEFS.map(([name, label]) => ({
+      name,
+      label,
+      score: score(name),
+    }))
+      .filter((field) => field.score >= 0)
+      .sort((a, b) => a.score - b.score);
+    const items = list.map((field) => ({
+      kind: "network",
+      key: field.name,
+      label: `network:${field.name}`,
+      hint: field.label,
+      group: "Network fields",
+      optionId: optionIdFor("network", field.name),
+    }));
+    return {
+      open: true,
+      items,
+      emptyText: items.length
+        ? ""
+        : `No network fields matching "${val}"`,
+    };
+  }
   if (key !== "webhook") {
     return { open: false, items: [] };
   }
@@ -1145,6 +1207,11 @@ function EventsView(props) {
   }
 
   function commitValue(text) {
+    const networkError = validateNetworkTokens(text);
+    if (networkError) {
+      setTokenError(networkError);
+      return false;
+    }
     const parsed = applyFilterTokens(text, true);
     if (!parsed.ok) return false;
     if (parsed.changed) return true;
@@ -1163,7 +1230,10 @@ function EventsView(props) {
     }
     const value = inputValue();
     if (value !== props.query()) {
-      const parsed = applyFilterTokens(value, true);
+      const networkError = validateNetworkTokens(value);
+      const parsed = networkError
+        ? { ok: false, changed: false }
+        : applyFilterTokens(value, true);
       if (parsed.ok && parsed.changed) {
         // Applied a completed token.
       } else if (parsed.ok && !hasDanglingWebhook(value)) {
@@ -1216,6 +1286,16 @@ function EventsView(props) {
       focusInput();
       return;
     }
+    if (item.kind === "network") {
+      setTokenError("");
+      const next = replaceFragment(inputValue(), `network:${item.key}=`);
+      setInputValue(next);
+      setCommittedQuery(next.replace(/network:[A-Za-z0-9_]*=$/, "").trim());
+      closeMenus();
+      setSuggestIndex(-1);
+      focusInput();
+      return;
+    }
     if (item.kind === "webhook") {
       setTokenError("");
       const wasPicker = pickerOpen();
@@ -1260,6 +1340,7 @@ function EventsView(props) {
       props.setPage(1);
       return;
     }
+    if (validateNetworkTokens(value)) return;
     setCommittedQuery(value);
     props.setPage(1);
   }

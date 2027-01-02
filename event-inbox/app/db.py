@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -543,6 +544,43 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+_NETWORK_FILTER_KEYS = {field for field, _ in _NETWORK_FIELD_SOURCES}
+_NETWORK_TOKEN_RE = re.compile(
+    r'(?<!\S)network:([A-Za-z0-9_]+)(?:=(?:"([^"]*)"|(\S*)))?(?=\s|$)',
+    re.IGNORECASE,
+)
+
+
+def _extract_network_filters(q: str) -> tuple[list[tuple[str, str | None]], str]:
+    """Pull `network:key=value` tokens out of free-text search."""
+    text = q or ""
+    filters: list[tuple[str, str | None]] = []
+    kept: list[str] = []
+    last = 0
+    for match in _NETWORK_TOKEN_RE.finditer(text):
+        key = match.group(1).lower()
+        if key not in _NETWORK_FILTER_KEYS:
+            continue
+        has_eq = "=" in match.group(0)
+        value = match.group(2) if match.group(2) is not None else match.group(3)
+        if not has_eq or not value:
+            value = None
+        filters.append((key, value))
+        kept.append(text[last : match.start()])
+        last = match.end()
+    if not filters:
+        return [], text.strip()
+    kept.append(text[last:])
+    return filters, " ".join("".join(kept).split())
+
+
+def _network_expr(key: str) -> str:
+    return (
+        "CASE WHEN json_valid(e.body_json) "
+        f"THEN json_extract(e.body_json, '$.network.{key}') END"
+    )
+
+
 def _event_filters(
     q: str = "",
     days: int | None = None,
@@ -575,7 +613,18 @@ def _event_filters(
         where.append("e.summary = ?")
         params.append(title)
 
-    query = (q or "").strip().lower()
+    network_filters, query_text = _extract_network_filters((q or "").strip())
+    for key, value in network_filters:
+        expr = _network_expr(key)
+        if value is None:
+            where.append(f"({expr} IS NOT NULL AND CAST({expr} AS TEXT) != '')")
+        else:
+            where.append(
+                f"lower(CAST({expr} AS TEXT)) LIKE ? ESCAPE '\\'"
+            )
+            params.append("%" + _escape_like(value.lower()) + "%")
+
+    query = query_text.lower()
     if query:
         clause = (
             "(lower(e.summary) LIKE ? ESCAPE '\\' "

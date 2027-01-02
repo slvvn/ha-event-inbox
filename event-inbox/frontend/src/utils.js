@@ -313,7 +313,7 @@ export function flattenPayload(value) {
   return rows;
 }
 
-const NETWORK_FIELD_DEFS = [
+export const NETWORK_FIELD_DEFS = [
   ["action", "Action"],
   ["direction", "Direction"],
   ["protocol", "Protocol"],
