@@ -218,9 +218,19 @@ class SearchResolutionTest(unittest.TestCase):
                 self.client.get(path, params={"network_filters": valid_key}).status_code,
                 200,
             )
+            self.assertEqual(self.client.get(path).status_code, 200)
+            self.assertEqual(
+                self.client.get(
+                    path, params={"network_filters": "[]"}
+                ).status_code,
+                200,
+            )
         invalid_values = (
             "not json",
+            "",
+            "null",
             "{}",
+            "[]extra",
             json.dumps("action=blocked"),
             json.dumps(["action=blocked"]),
             json.dumps([{"key": "bogus", "value": None}]),

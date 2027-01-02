@@ -746,12 +746,14 @@ def validate_network_filters(filters: Any) -> list[tuple[str, str | None]]:
 
 def parse_network_filters(raw: str | None) -> list[tuple[str, str | None]]:
     """Parse the JSON network_filters query parameter into filter tuples."""
-    if raw is None or not raw.strip():
+    if raw is None:
         return []
     try:
         parsed = json.loads(raw)
     except Exception as exc:
         raise ValueError("network_filters must be valid JSON") from exc
+    if not isinstance(parsed, list):
+        raise ValueError("network_filters must be a JSON array")
     return validate_network_filters(parsed)
 
 
